@@ -6,9 +6,12 @@ const require = createRequire(import.meta.url);
 const mascotCore = require('../mascot-core.js');
 const crabAssets = require('../crab-assets.js');
 
-test('all 19 crab animations have matching body & ink PNG data URIs', () => {
+test('all 21 crab animations have matching body & ink PNG data URIs', () => {
   const keys = Object.keys(crabAssets.CRAB_SHEETS);
-  assert.equal(keys.length, 19);
+  assert.equal(keys.length, 21);
+  assert.ok(crabAssets.CRAB_SHEETS['hold-star']);
+  assert.ok(crabAssets.CRAB_SHEETS['star-cheer']);
+  assert.deepEqual(mascotCore.CRAB_EXTRAS, ['idle-look', 'music', 'idle-wave', 'idle-laptop', 'conducting']);
   for (const key of keys) {
     const sheet = crabAssets.CRAB_SHEETS[key];
     const url = crabAssets.CRAB_SHEET_URLS[key];
@@ -57,4 +60,21 @@ test('levelFromActiveInfo maps Antigravity trajectory states accurately', () => 
   assert.equal(mascotCore.levelFromActiveInfo({ isRunning: true, isThinking: true }).animation, 'thinking');
   assert.equal(mascotCore.levelFromActiveInfo({ isRunning: true, isThinking: false }).animation, 'typing');
   assert.equal(mascotCore.levelFromActiveInfo({ hasError: true, isRunning: true }).animation, 'error');
+});
+
+test('finishStage chains reaction nextKey cleanly before returning to idle', () => {
+  const t0 = 50000;
+  const stage = mascotCore.freshStage(t0);
+  const owned = { kind: 'fedPraise' };
+  stage.reaction = { key: 'building', mode: 'once', nextKey: 'happy', nextMode: 'once', fresh: false, ownedBySignboard: owned };
+  mascotCore.finishStage(stage, 'building', t0 + 500, () => 0.2);
+  assert.deepEqual(stage.reaction, {
+    key: 'happy',
+    mode: 'once',
+    fresh: true,
+    ownedBySignboard: owned,
+  });
+  stage.reaction.fresh = false;
+  mascotCore.finishStage(stage, 'happy', t0 + 3000, () => 0.2);
+  assert.equal(stage.reaction, null);
 });

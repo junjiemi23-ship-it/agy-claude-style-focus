@@ -9,7 +9,7 @@
 零修改原版 `app.asar` 安装文件 · 官方自动更新永不掉汉化 · 平时 **0 后台进程常驻** · 一键无痕卸载还原
 
 <p>
-  <a href="https://github.com/junjiemi23-ship-it/agy-claude-style-focus/releases"><img src="https://img.shields.io/badge/Windows_安装包-v2.4.0_一键下载-2563EB?style=for-the-badge&logo=windows" alt="Download Windows Installer" /></a>
+  <a href="https://github.com/junjiemi23-ship-it/agy-claude-style-focus/releases"><img src="https://img.shields.io/badge/Windows_安装包-v2.4.1_一键下载-2563EB?style=for-the-badge&logo=windows" alt="Download Windows Installer" /></a>
   <a href="#四大二创核心升级"><img src="https://img.shields.io/badge/满血汉化-4955%2B_词条免拆包-10B981?style=for-the-badge" alt="4955+ Chinese Entries" /></a>
   <a href="#小螃蟹星轨互动全图鉴"><img src="https://img.shields.io/badge/星轨彩蛋-流星巡游_%26_点击许愿-F59E0B?style=for-the-badge" alt="Meteor Wish Easter Egg" /></a>
 </p>
@@ -34,12 +34,12 @@
 
 1. **解决什么问题**：重度使用 Google Antigravity 写代码与跑多智能体任务时，有四个长期痛点——① **传统汉化易失效**：修改 `app.asar` 的硬补丁每次遇到官方静默小版本升级（如 `2.33 → 2.34`）就会被覆盖打回英文，还得重新核对哈希打补丁；② **深度思考缺静默开关**：界面动效平时好看，但赶工调试时缺少一键收起视觉干扰的专注模式；③ **算力余量盲区**：单圆环无法同时盯住「当前上下文」与「账号总配额」，粘贴长日志或单轮工具暴增时容易误烧高价模型额度；④ **桌宠互动单一**：输入框小螃蟹长期只待在原地，缺少惊喜感。
 2. **怎么发现这个问题**：在日常高频使用 Antigravity `2.34.0` 完成复杂工程建模与多 Agent 协作时，亲历了客户端升级后汉化丢失、切换界面开关繁琐以及长上下文突增吃空配额的真实困扰。
-3. **怎么解决的**：`agy-claude-style-focus` v2.4.0 通过 CDP 加载 **4,955+ 精确词条与 501 条动态正则**，并加入可读取实测值的玻璃试管与配额预测、提问目录、长代码折叠、右键快捷操作、深潜专注和小螃蟹。
+3. **怎么解决的**：`agy-claude-style-focus` v2.4.1 通过 CDP 加载 **4,955+ 精确词条与 501 条动态正则**，并加入可读取实测值的玻璃试管与配额预测、提问目录、长代码折叠、右键快捷操作、深潜专注和 21 套像素动作小螃蟹。
 
 ---
 
 <a id="四大二创核心升级"></a>
-## 🔥 核心亮点（v2.4.0）
+## 🔥 核心亮点（v2.4.1）
 
 | 二创王牌模块 | 快捷键 / 触发方式 | 实际体验与解决痛点 |
 | --- | --- | --- |
@@ -60,7 +60,7 @@
 
 ### 🪟 Windows 一键安装（推荐 · 无需安装 Node.js）
 
-1. 从 **[Releases 页面](https://github.com/junjiemi23-ship-it/agy-claude-style-focus/releases)** 获取已发布的安装包，或从对应版本源码构建 **`AGY-Claude-Style-v2.4.0-Windows-x64.exe`**。
+1. 从 **[Releases 页面](https://github.com/junjiemi23-ship-it/agy-claude-style-focus/releases)** 获取已发布的安装包，或从对应版本源码构建 **`AGY-Claude-Style-v2.4.1-Windows-x64.exe`**。
 2. 双击运行，保持默认选中的 **「免后台常驻 · 随 Antigravity 启动并自动退出（推荐）」** 并点击安装：
    - **平时 0 后台进程常驻、不开机自启、不改任何原版安装文件**。
    - 桌面与开始菜单会自动生成 **`Antigravity (AGY Claude Style)`** 启动快捷方式。
@@ -92,7 +92,7 @@ npm run remove
 Windows 安装器亦支持静默命令行控制：
 ```powershell
 # 静默托管模式安装：
-.\AGY-Claude-Style-v2.4.0-Windows-x64.exe --silent --managed --desktop-shortcut
+.\AGY-Claude-Style-v2.4.1-Windows-x64.exe --silent --managed --desktop-shortcut
 
 # 一键静默无痕卸载：
 Start-Process "$env:LOCALAPPDATA\agy-claude-style\agy-claude-style-installer.exe" -ArgumentList "--uninstall","--silent" -Wait
@@ -105,7 +105,7 @@ Start-Process "$env:LOCALAPPDATA\agy-claude-style\agy-claude-style-installer.exe
 <a id="小螃蟹星轨互动全图鉴"></a>
 ## 🌠 小螃蟹 `Clawd` 星轨互动全图鉴
 
-住在输入框右上角的像素小螃蟹 `Clawd` 拥有 **19 套双层精灵图帧动画** 与本二创独有的 **三段式抛物星轨物理引擎**：
+住在输入框右上角的像素小螃蟹 `Clawd` 拥有 **21 套双层精灵图帧动画** 与本二创独有的 **三段式抛物星轨物理引擎**：
 
 <div align="center">
   <img src="assets/clawd-moods.svg" alt="Clawd Pixel Moods" width="880" />
@@ -117,8 +117,8 @@ Start-Process "$env:LOCALAPPDATA\agy-claude-style\agy-claude-style-installer.exe
 | ✦ **半空点击星尘许愿** | 趁 Clawd 骑在流星上滑翔时，用鼠标点中它 | 绽放 **`✦ 许愿成功！灵感满格 ✦`** 悬浮金框气泡，小螃蟹开心笑出眯眯眼 (`tickle`) |
 | 🏆 **番茄钟金色庆典流星** | 底栏 `25:00 / 45:00` 番茄冲刺倒计时结束瞬间 | 召唤加长尾迹的**金色庆典流星**带着小螃蟹撒花巡游，弹出起身喝水休息 2 分钟提示 |
 | 🎧 **深潜戴耳机陪读** | 按 **`Alt + Shift + F`** 开启深潜专注模式 | 自动屏蔽摸鱼小动作与自动流星，安安静静戴上小耳机 (`music`) 陪你攻克难题 |
-| 👉 **戳钳子 / 挠痒痒 / 拎起来** | 单击左右侧 / `450ms` 连点 4 下 / 按住左键拖拽 | 害羞扭头 (`poke`)、翻肚皮爆笑 (`tickle`)、悬空手舞足蹈 (`drag`)，挂机满 60s 还会打呼噜 (`sleeping`) |
-| 🪧 **举牌讨蟹粮与护肝夸夸（v2.4.0）** | 偶尔在连点 4 下或合适的空闲时机触发 | 默认讨粮牌最多出现两次。点「投喂一颗」打开 GitHub 仓库，点「已投喂」可直接进入休息提醒与夸夸模式。关闭讨粮牌后，自动模式只在连点时举夸夸牌 |
+| 👉 **戳钳子 / 挠痒痒 / 拎起来** | 单击左右侧 / `450ms` 连点 4 下 / 按住左键拖拽 | 害羞扭头 (`poke`)、翻肚皮爆笑 (`tickle`)、悬空手舞足蹈 (`drag`)，平时闲置还会戴耳机晃脑 (`music`)、挥棒指挥 (`conducting`)、抱电脑码字 (`idle-laptop`)，挂机满 60s 打呼噜 (`sleeping`) |
+| 🪧 **双钳举 ⭐ 牌讨蟹粮与全场景夸夸（v2.4.1）** | 偶尔在连点 4 下或合适的空闲时机触发 | 讨粮时小螃蟹**双钳紧握木杆高举闪耀金星左右摇晃 (`hold-star`)**，木牌同步轻摆；点「投喂一颗」或「已投喂」触发**抱星腾空欢呼跳跃 (`star-cheer`)**，随后进化为挥棒算蟹黄历 (`conducting`)、敲锤挡 Bug (`building → happy`)、伸懒腰提醒喝水 (`waking`) 与困困催睡 (`sleeping`)，牌子收起自动收钳 |
 
 ---
 

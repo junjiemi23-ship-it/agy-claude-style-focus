@@ -3718,12 +3718,17 @@ html[data-ag-cs-focus="1"] .ag-cs-crab {
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35), 0 0 12px rgba(250, 204, 21, 0.28);
   animation: ag-cs-wish-float 2.2s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
+@keyframes ag-cs-signboard-sway {
+  0%, 100% { transform: rotate(0deg) translateY(0); }
+  25% { transform: rotate(1.1deg) translateY(-1px); }
+  75% { transform: rotate(-1.1deg) translateY(-1px); }
+}
 .ag-cs-crab-signboard {
   --crab-amber: var(--ag-cs-palette-warning, #b58347);
   --crab-wood: color-mix(in srgb, var(--ag-cs-palette-panel, var(--background, #272421)) 91%, #b98049);
   position: absolute;
   right: 44px;
-  bottom: calc(100% + 54px);
+  bottom: calc(100% + 60px);
   z-index: 30;
   box-sizing: border-box;
   width: max-content;
@@ -3738,7 +3743,17 @@ html[data-ag-cs-focus="1"] .ag-cs-crab {
   line-height: 1.4;
   overflow-wrap: anywhere;
   pointer-events: auto;
+  transform-origin: calc(100% - 15px) 100%;
   transition: opacity 160ms ease, transform 160ms ease;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .ag-cs-crab-signboard[data-kind="star"]:not([data-fading]),
+  .ag-cs-crab-signboard[data-kind="celebration"]:not([data-fading]) {
+    animation: ag-cs-signboard-sway 1280ms ease-in-out infinite;
+  }
+  .ag-cs-crab-signboard[data-kind="star"]:hover {
+    animation-play-state: paused;
+  }
 }
 .ag-cs-crab-signboard::after {
   content: '';

@@ -2,6 +2,13 @@
 
 All notable changes to **AGY Claude Style · Focus & Full-CN Edition (`agy-claude-style-focus`)** are documented in this file.
 
+## [v2.4.1] - 2026-11-25
+
+- **🦀✨ 小螃蟹举牌讨 ⭐ 与全场景动作包升级（21 套双层像素精灵帧）**：
+  - 新增原生像素序列帧 **`hold-star`**（16 帧双钳紧握木杆高举闪耀金星左右轻晃 + 笑眼闪烁）与 **`star-cheer`**（16 帧投喂后抱星腾空欢呼跳跃 + 星尘迸发），配合 `1280ms` 木牌微摆共振动画（悬停自动稳住方便点击，遵循 `prefers-reduced-motion`）。
+  - 补齐其余全部 5 类关怀/夸夸牌的专属匹配动作与生命周期回收：蟹黄历/神仙代码夸夸绑挥棒指点（`conducting`）、吃饱挡玄学 Bug 绑敲锤衔接欢呼（`building → happy`）、久坐喝水绑揉眼伸懒腰（`waking`）、深夜护肝绑困困催睡（`sleeping`），牌子淡出或关闭时自动收钳复位。
+  - 扩充非专注模式下的日常闲置陪伴动作池（`CRAB_EXTRAS`），加入戴耳机晃脑听歌（`music`）与挥指挥棒（`conducting`）。
+
 ## [v2.4.0] - 2026-11-25
 
 - 新增上下文玻璃试管、三档水位和依据实际容量生成的刻度。遥测头部与输入框底栏展示可用的模型 ID、TTFT、吐字速率和缓存命中率。上下文达到 80k 且最近一轮缓存低于 40% 时提示 `/compact`。

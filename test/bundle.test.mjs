@@ -2063,43 +2063,53 @@ test('Clawd respects composer clearance and signboard controls', async () => {
     seedUnfed();
     tickle();
     assert.equal(sign(), null, 'takeover card suppresses the sign');
+    const crabEl = () => card.querySelector('.ag-cs-crab');
     takeoverWrap.remove();
     sandbox.window.__agClaudeStyle.refreshConfig(cdp.DEFAULT_CONFIG);
     tickle();
     assert.equal(sign()?.getAttribute('data-kind'), 'star');
+    assert.equal(crabEl()?.getAttribute('data-animation'), 'hold-star');
     assert.ok(sign().querySelector('.ag-cs-crab-signboard-close')?.hasAttribute('aria-label'));
 
     sign().querySelectorAll('.ag-cs-crab-signboard-actions button')[1].emit('click');
     assert.equal(JSON.parse(sandbox.localStorage.getItem(signKey)).starFed, true);
     assert.equal(sign()?.getAttribute('data-kind'), 'celebration');
+    assert.equal(crabEl()?.getAttribute('data-animation'), 'star-cheer');
     assert.match(sign().textContent, /蟹粮真香/);
     assert.deepEqual(opened, []);
     sandbox.window.__agClaudeStyle.refreshConfig({ ...cdp.DEFAULT_CONFIG, focusMode: true });
     assert.equal(sign(), null);
+    assert.notEqual(crabEl()?.getAttribute('data-animation'), 'star-cheer');
     tickle();
     assert.equal(sign(), null, 'focus mode suppresses the sign');
 
     sandbox.window.__agClaudeStyle.refreshConfig(cdp.DEFAULT_CONFIG);
     seedUnfed();
     tickle();
+    assert.equal(crabEl()?.getAttribute('data-animation'), 'hold-star');
     sign().querySelector('.ag-cs-crab-signboard-feed').emit('click');
     assert.deepEqual(opened, [[
       'https://github.com/junjiemi23-ship-it/agy-claude-style-focus', '_blank', 'noopener,noreferrer',
     ]]);
     assert.equal(sign()?.getAttribute('data-kind'), 'celebration');
+    assert.equal(crabEl()?.getAttribute('data-animation'), 'star-cheer');
     sandbox.window.__agClaudeStyle.refreshConfig({ ...cdp.DEFAULT_CONFIG, crabSignboard: 'off' });
     assert.equal(sign(), null);
+    assert.equal(crabEl()?.getAttribute('data-animation'), 'idle');
     tickle();
     assert.equal(sign(), null);
 
     sandbox.window.__agClaudeStyle.refreshConfig(cdp.DEFAULT_CONFIG);
     seedUnfed();
     tickle();
+    assert.equal(crabEl()?.getAttribute('data-animation'), 'hold-star');
     sign().querySelector('.ag-cs-crab-signboard-close').emit('click');
     assert.equal(JSON.parse(sandbox.localStorage.getItem(signKey)).starDismissed, true);
     assert.equal(sign(), null);
+    assert.equal(crabEl()?.getAttribute('data-animation'), 'idle');
     tickle();
     assert.match(sign()?.getAttribute('data-kind') ?? '', /^(almanac|praise)$/);
+    assert.equal(crabEl()?.getAttribute('data-animation'), 'conducting');
     assert.doesNotMatch(sign().textContent, /Star/);
 
     rtcWrap.insertBefore(takeoverWrap, contentsWrap);

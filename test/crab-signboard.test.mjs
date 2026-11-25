@@ -8,6 +8,7 @@ const {
   readCrabSignboardState,
   countCrabSignboardSession,
   chooseCrabSignboard,
+  signboardReactionForKind,
 } = require('../focus-core.js');
 
 const MINUTE = 60_000;
@@ -130,4 +131,21 @@ test('focus, meteor, takeover, error, hidden windows and disabled mascot block a
   assert.equal(choose({ isRunning: true, trigger: 'idle' }), null);
   assert.equal(choose({ lastTypingAt: NOW - 500, trigger: 'idle' }), null);
   assert.equal(choose({ lastTypingAt: NOW - 500 }), 'star');
+});
+
+test('signboardReactionForKind maps every signboard kind to dedicated crab animations', () => {
+  assert.deepEqual(signboardReactionForKind('star'), { key: 'hold-star', mode: 'loop', holdWhileOpen: true });
+  assert.deepEqual(signboardReactionForKind('celebration'), { key: 'star-cheer', mode: 'loop', holdWhileOpen: true });
+  assert.deepEqual(signboardReactionForKind('fedPraise'), {
+    key: 'building',
+    mode: 'once',
+    nextKey: 'happy',
+    nextMode: 'once',
+    holdWhileOpen: true,
+  });
+  assert.deepEqual(signboardReactionForKind('almanac'), { key: 'conducting', mode: 'loop', holdWhileOpen: true });
+  assert.deepEqual(signboardReactionForKind('praise'), { key: 'conducting', mode: 'loop', holdWhileOpen: true });
+  assert.deepEqual(signboardReactionForKind('water'), { key: 'waking', mode: 'once', holdWhileOpen: false });
+  assert.deepEqual(signboardReactionForKind('night'), { key: 'sleeping', mode: 'loop', holdWhileOpen: true });
+  assert.equal(signboardReactionForKind('unknown'), null);
 });

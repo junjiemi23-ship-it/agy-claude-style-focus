@@ -7,7 +7,7 @@ const { execFileSync, spawn } = require('child_process');
 const { PALETTE_OPTIONS } = require('./focus-core');
 
 const STYLE_ID = 'ag-claude-style-css';
-const PLUGIN_VERSION = '2.4.0';
+const PLUGIN_VERSION = '2.4.1';
 const SETTING_BINDING = '__agClaudeStyleSetting';
 const STARTUP_GRACE_SECONDS = 90;
 const IS_MAC = process.platform === 'darwin';

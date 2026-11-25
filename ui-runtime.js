@@ -2582,9 +2582,14 @@
 
   function removeCrabSignboard() {
     if (!crabSignboard) return;
-    clearTimeout(crabSignboard.timer);
-    crabSignboard.el.remove();
+    const prev = crabSignboard;
+    clearTimeout(prev.timer);
+    prev.el.remove();
     crabSignboard = null;
+    if (prev.holdWhileOpen && crabState.stage.reaction?.ownedBySignboard === prev) {
+      crabState.stage.reaction = null;
+      stepCrab();
+    }
   }
 
   function crabSignboardGuards() {
@@ -2641,8 +2646,6 @@
             window.open('https://github.com/junjiemi23-ship-it/agy-claude-style-focus', '_blank', 'noopener,noreferrer');
           } catch {}
         }
-        crabState.stage.reaction = { key: 'tickle', mode: 'once', fresh: true };
-        stepCrab();
         showCrabSignboard('celebration', trigger);
       };
       addButton(actions, ui.crabSignboardFeed, 'ag-cs-crab-signboard-feed', () => feed(true));
@@ -2660,9 +2663,18 @@
       el.addEventListener(name, (event) => event.stopPropagation());
     }
 
-    const sign = { el, kind, trigger, timer: null };
+    const reactionSpec = focusCore.signboardReactionForKind?.(kind) || null;
+    const sign = { el, kind, trigger, timer: null, holdWhileOpen: Boolean(reactionSpec?.holdWhileOpen) };
     crabSignboard = sign;
     crabState.anchor.appendChild(el);
+    if (reactionSpec && crabAssets.CRAB_SHEETS[reactionSpec.key]) {
+      crabState.stage.reaction = {
+        ...reactionSpec,
+        fresh: true,
+        ownedBySignboard: sign,
+      };
+      stepCrab();
+    }
     let remaining = kind === 'star' ? 8500 : kind === 'celebration' ? 3500 : 4800;
     let deadline = 0;
     const paused = new Set();
@@ -2723,8 +2735,6 @@
       lastShownAt: now,
     });
     showCrabSignboard(kind, trigger);
-    if (kind === 'star') crabState.stage.reaction = { key: 'idle-wave', mode: 'once', fresh: true };
-    stepCrab();
   }
 
   function playCrabAnimation(strip, key, mode) {

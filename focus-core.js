@@ -103,6 +103,26 @@
     return now - mountedAt >= 45 * MINUTE_MS ? 'water' : null;
   }
 
+  function signboardReactionForKind(kind) {
+    switch (kind) {
+      case 'star':
+        return { key: 'hold-star', mode: 'loop', holdWhileOpen: true };
+      case 'celebration':
+        return { key: 'star-cheer', mode: 'loop', holdWhileOpen: true };
+      case 'fedPraise':
+        return { key: 'building', mode: 'once', nextKey: 'happy', nextMode: 'once', holdWhileOpen: true };
+      case 'almanac':
+      case 'praise':
+        return { key: 'conducting', mode: 'loop', holdWhileOpen: true };
+      case 'water':
+        return { key: 'waking', mode: 'once', holdWhileOpen: false };
+      case 'night':
+        return { key: 'sleeping', mode: 'loop', holdWhileOpen: true };
+      default:
+        return null;
+    }
+  }
+
   function formatClock(ms) {
     const clamped = Math.max(0, Math.ceil((Number(ms) || 0) / 1000));
     const mins = Math.floor(clamped / 60);
@@ -658,6 +678,7 @@
     readCrabSignboardState,
     countCrabSignboardSession,
     chooseCrabSignboard,
+    signboardReactionForKind,
     formatClock,
     createSprintTimer,
     sampleMeteorTrajectory,

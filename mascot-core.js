@@ -7,7 +7,7 @@
   const EXTRA_MIN_MS = 20000;
   const EXTRA_SPAN_MS = 20000;
   const REACTION_PRIORITY = 10;
-  const CRAB_EXTRAS = ['idle-look', 'idle-wave', 'idle-laptop'];
+  const CRAB_EXTRAS = ['idle-look', 'music', 'idle-wave', 'idle-laptop', 'conducting'];
 
   const MOMENTS = {
     error: { state: 'error', animation: 'error', priority: 8, holdMs: 4800 },
@@ -94,7 +94,16 @@
   }
 
   function finishStage(stage, key, now, random) {
-    if (stage.reaction !== null && stage.reaction.key === key && !stage.reaction.fresh) stage.reaction = null;
+    if (stage.reaction !== null && stage.reaction.key === key && !stage.reaction.fresh) {
+      stage.reaction = stage.reaction.nextKey
+        ? {
+            key: stage.reaction.nextKey,
+            mode: stage.reaction.nextMode || 'once',
+            fresh: true,
+            ownedBySignboard: stage.reaction.ownedBySignboard || null,
+          }
+        : null;
+    }
     if (stage.extra === key) {
       stage.extra = null;
       stage.nextExtraAt = now + EXTRA_MIN_MS + random() * EXTRA_SPAN_MS;
