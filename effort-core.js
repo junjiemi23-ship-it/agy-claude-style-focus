@@ -129,6 +129,13 @@
   const DETENT = 0.8;
   const DRAG_THRESHOLD_PX = 3;
 
+  function crystalEffortMode(selectedLabel, badgeEffort, locked) {
+    if (locked) return 'locked';
+    if (/^(?:auto(?:matic)?|自动|自動)$/i.test(String(badgeEffort || '').trim()) ||
+        /(?:^|\s|\()(?:auto(?:matic)?|自动|自動)\)?$/i.test(String(selectedLabel || '').trim())) return 'auto';
+    return '';
+  }
+
   function parseModelLabelEffort(label) {
     const raw = String(label || '').trim();
     const m = raw.match(/^(.+?)\s*(?:\((None|Off|Minimal|Light|Low|Medium|High|Extra|XHigh|Max|Ultra)\)|\s+(None|Off|Minimal|Light|Low|Medium|High|Extra|XHigh|Max|Ultra))\s*$/i);
@@ -873,6 +880,7 @@
   }
 
   return {
+    crystalEffortMode,
     normalizeEffortStyle,
     CODEX_TRACK_HEIGHT,
     CODEX_KNOB_SIZE,

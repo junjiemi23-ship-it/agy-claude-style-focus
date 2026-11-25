@@ -6,6 +6,10 @@ import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const cdp = require('../cdp.js');
 
+function contextMarkup(popover) {
+  return popover.querySelector('.ag-cs-ctx-content').innerHTML;
+}
+
 test('buildInjectExpression and REMOVE_EXPRESSION compile cleanly as valid JS', () => {
   const injectExpr = cdp.buildInjectExpression();
   const removeExpr = cdp.REMOVE_EXPRESSION;
@@ -16,7 +20,7 @@ test('buildInjectExpression and REMOVE_EXPRESSION compile cleanly as valid JS', 
   assert.ok(removeExpr.includes('window.__agClaudeStyle.destroy'));
 });
 
-test('inject expression mounts and REMOVE_EXPRESSION cleanly tears down on simulated Antigravity DOM', async () => {
+test('inject expression mounts and REMOVE_EXPRESSION cleanly tears down on simulated Antigravity DOM', async (t) => {
   function makeNode(tag, opts = {}) {
     const attrs = new Map(Object.entries(opts.attrs || {}));
     const listeners = new Map();
@@ -39,6 +43,7 @@ test('inject expression mounts and REMOVE_EXPRESSION cleanly tears down on simul
       get className() { return Array.from(classes).join(' '); },
       set className(v) { classes.clear(); String(v).split(/\s+/).filter(Boolean).forEach((c) => classes.add(c)); },
       children,
+      get childNodes() { return children; },
       parentElement: null,
       parentNode: null,
       isConnected: true,
@@ -120,6 +125,13 @@ test('inject expression mounts and REMOVE_EXPRESSION cleanly tears down on simul
       getContext() { return null; },
       getBoundingClientRect() { return { left: 0, top: 0, right: 480, bottom: 300, width: 480, height: 300 }; },
       animate() { return { cancel() {}, finished: Promise.resolve() }; },
+      matches(sel) { return matches(this, sel); },
+      contains(other) {
+        for (let current = other; current; current = current.parentElement) {
+          if (current === this) return true;
+        }
+        return false;
+      },
       closest(sel) {
         let cur = this;
         while (cur) {
@@ -130,6 +142,8 @@ test('inject expression mounts and REMOVE_EXPRESSION cleanly tears down on simul
       },
       querySelector(sel) { return this.querySelectorAll(sel)[0] || null; },
       querySelectorAll(sel) {
+        const direct = /^:scope > (.+)$/.exec(sel);
+        if (direct) return children.filter((child) => matches(child, direct[1]));
         const out = [];
         const walk = (n) => {
           for (const c of n.children) {
@@ -182,7 +196,12 @@ test('inject expression mounts and REMOVE_EXPRESSION cleanly tears down on simul
       let cur = node.parentElement;
       let idx = tokens.length - 2;
       while (cur && idx >= 0) {
-        if (matchesSimple(cur, tokens[idx])) idx--;
+        if (tokens[idx] === '>') {
+          if (!matchesSimple(cur, tokens[idx - 1])) return false;
+          idx -= 2;
+        } else if (matchesSimple(cur, tokens[idx])) {
+          idx--;
+        }
         cur = cur.parentElement;
       }
       return idx < 0;
@@ -259,11 +278,21 @@ test('inject expression mounts and REMOVE_EXPRESSION cleanly tears down on simul
     getElementById: (id) => html.querySelector('#' + id),
     querySelector: (s) => html.querySelector(s),
     querySelectorAll: (s) => html.querySelectorAll(s),
-    addEventListener() {},
-    removeEventListener() {},
+    addEventListener: (...args) => html.addEventListener(...args),
+    removeEventListener: (...args) => html.removeEventListener(...args),
   };
 
   const timers = new Set();
+  const mediaListeners = new Set();
+  const systemColorScheme = {
+    matches: false,
+    addEventListener(event, listener) {
+      if (event === 'change') mediaListeners.add(listener);
+    },
+    removeEventListener(event, listener) {
+      if (event === 'change') mediaListeners.delete(listener);
+    },
+  };
   const sandbox = {
     window: null,
     globalThis: null,
@@ -272,7 +301,7 @@ test('inject expression mounts and REMOVE_EXPRESSION cleanly tears down on simul
     location: { pathname: '/' },
     localStorage: { _m: {}, getItem(k) { return this._m[k] || null; }, setItem(k, v) { this._m[k] = String(v); } },
     getComputedStyle: () => ({ getPropertyValue: () => '' }),
-    matchMedia: () => ({ matches: false }),
+    matchMedia: (query) => query === '(prefers-color-scheme: light)' ? systemColorScheme : { matches: false },
     MutationObserver: class { observe() {} disconnect() {} },
     ResizeObserver: class { observe() {} disconnect() {} },
     requestAnimationFrame: () => 1,
@@ -344,15 +373,34 @@ test('inject expression mounts and REMOVE_EXPRESSION cleanly tears down on simul
     assert.ok(effortPop.innerHTML.includes('ag-cs-effort-knob'));
     assert.ok(effortPop.innerHTML.includes('ag-cs-effort-value-slot'));
     assert.equal(effortPop.innerHTML.includes('ag-cs-effort-style-switch'), false);
+    modelBtn.setAttribute('aria-disabled', 'true');
+    sandbox.window.__agClaudeStyle.refreshConfig({});
+    assert.equal(effortPop.getAttribute('data-effort-crystal'), 'locked');
+    assert.match(effortPop.innerHTML, /ag-cs-effort-crystal-track/);
+    assert.doesNotMatch(effortPop.innerHTML, /role="slider"/);
+    modelBtn.removeAttribute('aria-disabled');
+    sandbox.window.__agClaudeStyle.refreshConfig({});
+    assert.equal(effortPop.hasAttribute('data-effort-crystal'), false);
 
-    // Light theme (even under obsidian/claude palettes) must update popover theme attributes to "light"
+    // Fixed palettes override the host scheme while Claude follows it.
     body.className = 'theme-light';
-    doc.hidden = true;
-    sandbox.window.__agClaudeStyle.refreshConfig({ ...cdp.DEFAULT_CONFIG, palette: 'obsidian' });
-    await new Promise((r) => setTimeout(r, 80));
-    doc.hidden = false;
+    sandbox.window.__agClaudeStyle.refreshConfig({ palette: 'warm' });
+    assert.equal(effortPop.getAttribute('data-effort-theme'), 'dark');
+    sandbox.window.__agClaudeStyle.refreshConfig({ palette: 'claude' });
     assert.equal(effortPop.getAttribute('data-effort-theme'), 'light');
     assert.equal(effortPop.getAttribute('data-perf-theme'), 'light');
+
+    // System mode reacts to OS preference changes independently of the host class.
+    sandbox.window.__agClaudeStyle.refreshConfig({ palette: 'auto' });
+    assert.equal(html.getAttribute('data-ag-cs-palette'), 'obsidian');
+    assert.equal(effortPop.getAttribute('data-effort-theme'), 'dark');
+    assert.equal(mediaListeners.size, 1);
+    systemColorScheme.matches = true;
+    for (const listener of mediaListeners) listener();
+    assert.equal(html.getAttribute('data-ag-cs-palette'), 'alabaster');
+    assert.equal(html.getAttribute('data-ag-cs-color-scheme'), 'light');
+    assert.equal(effortPop.getAttribute('data-effort-theme'), 'light');
+    assert.equal(sandbox.window.__agClaudeStyle.getState().cfg.palette, 'auto');
     body.className = 'theme-dark';
 
     // Switch Effort Slider to ChatGPT (Codex) style via settings refresh
@@ -412,11 +460,14 @@ test('inject expression mounts and REMOVE_EXPRESSION cleanly tears down on simul
     assert.ok(parseInt(ctxPop.style.top, 10) + 300 <= 560);
     modelBtn.getBoundingClientRect = origAnchorRect;
     sandbox.window.innerHeight = 900;
-    assert.ok(ctxPop.innerHTML.includes('模型配额'));
-    assert.ok(ctxPop.innerHTML.includes('工具/代理 (0)'));
-    assert.equal(ctxPop.innerHTML.includes('ag-cs-ctx-settings-list'), false);
-    assert.equal(ctxPop.innerHTML.includes('Token HUD 与圆环快捷设置'), false);
-    assert.equal(ctxPop.innerHTML.includes('data-hud-key'), false);
+    assert.ok(contextMarkup(ctxPop).includes('模型配额'));
+    assert.ok(contextMarkup(ctxPop).includes('工具/代理 (0)'));
+    assert.equal(contextMarkup(ctxPop).includes('ag-cs-ctx-settings-list'), false);
+    assert.equal(contextMarkup(ctxPop).includes('Token HUD 与圆环快捷设置'), false);
+    assert.equal(contextMarkup(ctxPop).includes('data-hud-key'), false);
+    const vial = ctxPop.querySelector('.ag-cs-ctx-vial');
+    assert.match(vial.getAttribute('aria-label'), /暂无用量.*≈512K/);
+    assert.match(vial.querySelector('.ag-cs-ctx-vial-ticks').innerHTML, /128k.*256k.*384k/);
 
     // Settings section must mount ONLY in Appearance, NOT General, grouped cleanly into 3 cards + collapsible HUD details
     assert.equal(generalPanel.querySelector('#ag-cs-settings-sec'), null);
@@ -440,7 +491,7 @@ test('inject expression mounts and REMOVE_EXPRESSION cleanly tears down on simul
     const settingKeys = new Set(
       appearancePanel.querySelectorAll('#ag-cs-settings-sec button').map((b) => b.getAttribute('data-ag-cs-key'))
     );
-    assert.equal(settingKeys.size, 24);
+    assert.equal(settingKeys.size, 28);
     for (const expectedKey of [
       'language',
       'homeLayout',
@@ -453,8 +504,12 @@ test('inject expression mounts and REMOVE_EXPRESSION cleanly tears down on simul
       'performanceBackdrop',
       'smoothCaret',
       'mascot',
+      'crabSignboard',
       'homeRipple',
       'focusMode',
+      'historyNavigation',
+      'followUpSuggestions',
+      'quickContextMenu',
       'sprintMinutes',
       'meteorRide',
       'costGuard',
@@ -473,6 +528,11 @@ test('inject expression mounts and REMOVE_EXPRESSION cleanly tears down on simul
     // Verify all 5 language buttons exist in Appearance settings and clicking switches UI + emits CDP binding
     const bindingCalls = [];
     sandbox[cdp.SETTING_BINDING] = (payload) => bindingCalls.push(JSON.parse(payload));
+    const getPaletteNames = () => appearancePanel
+      .querySelectorAll('#ag-cs-settings-sec button')
+      .filter((button) => button.getAttribute('data-ag-cs-key') === 'palette')
+      .map((button) => button.textContent);
+    assert.deepEqual(getPaletteNames(), ['深空黑曜', '暖炭玄岩', '白昼冷晶', '暖白画册', '跟随系统', 'Claude', '跟随宿主']);
     const getLangBtns = () =>
       appearancePanel
         .querySelectorAll('#ag-cs-settings-sec button')
@@ -500,12 +560,14 @@ test('inject expression mounts and REMOVE_EXPRESSION cleanly tears down on simul
       assert.equal(secNow.querySelector('[data-ag-cs-row="language"] [data-k="t"]')?.textContent, expectedSettingsLangTitle);
       assert.equal(home.querySelector('.ag-cs-home-tab[data-tab="overview"]')?.textContent, expectedOverviewTab);
       assert.equal(placeholder.getAttribute('data-ag-cs-placeholder'), expectedPlaceholder);
-      assert.ok(ctxPop.innerHTML.includes(expectedQuotaTab));
+      assert.ok(contextMarkup(ctxPop).includes(expectedQuotaTab));
+      assert.equal(ctxPop.querySelector('.ag-cs-ctx-vial'), vial);
     };
 
     checkLangSwitch('zh-TW', '外觀', '介面語言', '概覽', '描述任務或提出問題', '模型配額');
     checkLangSwitch('yue', '外觀', '介面語言', '概覽', '寫低你想做嘅任務或者問題', '模型配額');
     checkLangSwitch('en', 'Appearance', 'Interface Language', 'Overview', 'How can I help you today?', 'Quotas');
+    assert.deepEqual(getPaletteNames(), ['Obsidian', 'Warm Charcoal', 'Crystal', 'Alabaster', 'Follow System', 'Claude', 'Follow Antigravity']);
     assert.equal(html.hasAttribute('data-ag-cs-cjk'), false);
     checkLangSwitch('ja', '外観', '表示言語', '概要', 'タスクの説明や質問を入力してください', 'クォータ');
     assert.equal(html.getAttribute('data-ag-cs-cjk'), '1');
@@ -570,10 +632,122 @@ test('inject expression mounts and REMOVE_EXPRESSION cleanly tears down on simul
     doc.hidden = false;
     assert.equal(effortSpan.hasAttribute('data-ag-cs-effort'), false);
 
+    await t.test('follow-up accepts a final reply suggestion as a draft and leaves native Enter alone', () => {
+      const conversation = makeNode('div', { attrs: { 'data-testid': 'conversation-view' } });
+      const viewport = makeNode('div', { attrs: { 'data-testid': 'autoscroll-viewport' } });
+      const response = makeNode('div', { attrs: { 'data-testid': 'agent-response' } });
+      const responseText = makeNode('div', { attrs: { 'data-testid': 'planner-response-text' } });
+      const markdown = makeNode('div', { attrs: { 'data-markdown-root': '' } });
+      const ordinary = makeNode('p', { text: '检查已完成。' });
+      const draft = '请继续核对自动化回归。';
+      const tail = '下一步建议：' + draft;
+      const code = makeNode('pre', { text: tail });
+      const recommendation = makeNode('p', { text: tail });
+      const suggestionAttr = 'data-ag-cs-follow-up';
+
+      markdown.appendChild(ordinary);
+      responseText.appendChild(markdown);
+      response.appendChild(responseText);
+      viewport.appendChild(response);
+      conversation.appendChild(viewport);
+      home.removeChild(inputBox);
+      conversation.appendChild(inputBox);
+      body.appendChild(conversation);
+
+      const runtime = sandbox.window.__agClaudeStyle;
+      const refresh = () => runtime.refreshConfig(cdp.DEFAULT_CONFIG);
+      const keydown = (key, modifiers = {}) => {
+        let prevented = false;
+        html.dispatch('keydown', {
+          key,
+          target: editorEl,
+          preventDefault() { prevented = true; },
+          stopImmediatePropagation() {},
+          ...modifiers,
+        });
+        return prevented;
+      };
+      const inserted = [];
+      doc.activeElement = editorEl;
+      editorEl.focus = () => { doc.activeElement = editorEl; };
+      doc.getSelection = () => ({ collapse() {} });
+      doc.execCommand = (command, showUI, text) => {
+        assert.equal(command, 'insertText');
+        assert.equal(showUI, false);
+        inserted.push(text);
+        editorEl.textContent += text;
+        return true;
+      };
+
+      refresh();
+      assert.equal(placeholder.hasAttribute(suggestionAttr), false);
+      markdown.appendChild(code);
+      refresh();
+      assert.equal(placeholder.hasAttribute(suggestionAttr), false);
+      markdown.appendChild(recommendation);
+      refresh();
+      assert.equal(placeholder.getAttribute(suggestionAttr), draft);
+
+      assert.equal(keydown('Tab', { shiftKey: true }), false);
+      assert.equal(keydown('Tab', { isComposing: true }), false);
+      assert.equal(keydown('Enter'), false);
+      assert.deepEqual(inserted, []);
+
+      editorEl.textContent = '保留我正在写的草稿。';
+      assert.equal(keydown('Tab'), false);
+      assert.equal(editorEl.textContent, '保留我正在写的草稿。');
+      editorEl.textContent = '';
+      refresh();
+
+      assert.equal(keydown('Tab'), true);
+      assert.deepEqual(inserted, [draft]);
+      assert.equal(editorEl.textContent, draft);
+      assert.equal(placeholder.hasAttribute(suggestionAttr), false);
+      assert.equal(keydown('Enter'), false);
+      assert.deepEqual(inserted, [draft]);
+
+      response.remove();
+      const secondResponse = makeNode('div', { attrs: { 'data-testid': 'agent-response' } });
+      const secondText = makeNode('div', { attrs: { 'data-testid': 'planner-response-text' } });
+      const secondRoot = makeNode('div', { attrs: { 'data-markdown-root': '' } });
+      const choices = makeNode('ol');
+      choices.appendChild(makeNode('li', { text: '先跑单元测试（推荐）：保护现有行为。' }));
+      choices.appendChild(makeNode('li', { text: '先编译安装包。' }));
+      secondRoot.appendChild(choices);
+      secondText.appendChild(secondRoot);
+      secondResponse.appendChild(secondText);
+      viewport.appendChild(secondResponse);
+      editorEl.textContent = '';
+      refresh();
+      assert.match(placeholder.getAttribute(suggestionAttr), /先跑单元测试/);
+      const toggle = appearancePanel.querySelector('[data-ag-cs-row="followUpSuggestions"]');
+      assert.equal(toggle?.querySelector('[data-k="t"]')?.textContent, '智能预判续写 (Tab 填入)');
+      toggle.querySelector('button[data-ag-cs-val="false"]').dispatch('click');
+      assert.equal(runtime.getState().cfg.followUpSuggestions, false);
+      refresh();
+      assert.equal(placeholder.hasAttribute(suggestionAttr), false);
+      toggle.querySelector('button[data-ag-cs-val="true"]').dispatch('click');
+      assert.equal(runtime.getState().cfg.followUpSuggestions, true);
+      refresh();
+      assert.match(placeholder.getAttribute(suggestionAttr), /先跑单元测试/);
+      assert.equal(keydown('Escape'), true);
+      secondRoot.appendChild(makeNode('p', { text: '下一步建议：请继续检查版本。' }));
+      refresh();
+      assert.equal(placeholder.hasAttribute(suggestionAttr), false, 'Escape dismisses this reply even if its blocks are replaced');
+
+      conversation.removeChild(inputBox);
+      body.removeChild(conversation);
+      home.appendChild(inputBox);
+      editorEl.textContent = '';
+    });
+
     // Teardown must cleanly remove everything and restore host greeting text!
     const rem = vm.runInNewContext(cdp.REMOVE_EXPRESSION, sandbox);
     assert.ok(rem.removed >= 1);
     assert.equal(html.hasAttribute('data-ag-cs-style'), false);
+    assert.equal(html.hasAttribute('data-ag-cs-palette-auto'), false);
+    assert.equal(html.hasAttribute('data-ag-cs-color-scheme'), false);
+    assert.equal(mediaListeners.size, 0);
     assert.equal(html.hasAttribute('data-ag-cs-effort-accent'), false);
     assert.equal(html.hasAttribute('data-ag-cs-perf-backdrop'), false);
     assert.equal(html.hasAttribute('data-ag-cs-lang'), false);
@@ -922,7 +1096,7 @@ test('effort popover uses clientWidth (immune to pop-in scale), preserves Extra 
   sandbox.globalThis = sandbox;
 
   try {
-    vm.runInNewContext(cdp.buildInjectExpression(), sandbox);
+    vm.runInNewContext(cdp.buildInjectExpression({ ...cdp.DEFAULT_CONFIG, palette: 'crystal' }), sandbox);
     assert.equal(winListeners.get('resize')?.size || 0, 1);
 
     // 1. Open Claude slider on Light theme + Extra badge + scaled getBoundingClientRect()
@@ -1544,7 +1718,7 @@ test('new conversation renders bottom-right ring and inline tokens info on home 
     assert.ok(ringBtn, 'Expected bottom-right ring on new conversation home view');
     assert.ok(chip, 'Expected optional footer chip when enabled on new conversation');
     assert.ok(topBar, 'Expected optional top HUD bar when enabled on new conversation');
-    assert.equal(statsBtn.textContent, '0 轮 0 步 · 0 tok · 0% 缓存');
+    assert.equal(statsBtn.textContent, '', 'Do not show unmeasured stats on the home view');
     assert.equal(ringBtn.getAttribute('data-ring-mode'), 'quota');
     assert.equal(ringBtn.querySelector('span')?.textContent, '42%');
 
@@ -1554,7 +1728,7 @@ test('new conversation renders bottom-right ring and inline tokens info on home 
       fn({ type: 'input', target: editorEl });
     }
     await new Promise((r) => setTimeout(r, 40));
-    assert.match(statsBtn.textContent, /^0 轮 0 步 · ~\d+ tok · 0% 缓存$/);
+    assert.match(statsBtn.textContent, /^~\d+ tok$/);
 
     // Part B: Transition into a newly started conversation while Turn 1 is still streaming (calls === 0)
     home.remove();
@@ -1577,7 +1751,7 @@ test('new conversation renders bottom-right ring and inline tokens info on home 
 
     assert.ok(footer.querySelector('.ag-cs-inline-stats'), 'Expected inline stats during Turn 1 before generatorMetadata');
     assert.ok(footer.querySelector('.ag-cs-context-ring'), 'Expected ring during Turn 1 before generatorMetadata');
-    assert.equal(footer.querySelector('.ag-cs-inline-stats')?.textContent, '0 轮 2 步 · ~64 tok · 0% 缓存');
+    assert.equal(footer.querySelector('.ag-cs-inline-stats')?.textContent, '~64 tok');
     assert.equal(footer.querySelector('.ag-cs-context-ring span')?.textContent, '42%');
 
     // Part C: Once Turn 1 completes its first LLM call, stats & ring update in-place and click opens latest data
@@ -1594,8 +1768,11 @@ test('new conversation renders bottom-right ring and inline tokens info on home 
             metadata: {
               value: {
                 modelDisplayName: 'Gemini 4 Hydrogen (XHigh)',
-                usage: { inputTokens: '1000', cacheReadTokens: '9000', outputTokens: '300' },
-                chatStartMetadata: { contextWindowMetadata: { estimatedTokensUsed: 20000, maxContextTokens: 734000 } },
+                responseModel: 'gemini-4-hydrogen',
+                usage: { inputTokens: '9000', cacheReadTokens: '1000', outputTokens: '300' },
+                timeToFirstToken: { seconds: 2 },
+                streamingDuration: { seconds: 4 },
+                chatStartMetadata: { contextWindowMetadata: { estimatedTokensUsed: 80000, maxContextTokens: 734000 } },
               },
             },
           },
@@ -1607,11 +1784,15 @@ test('new conversation renders bottom-right ring and inline tokens info on home 
     await new Promise((r) => setTimeout(r, 60));
     doc.hidden = false;
 
-    assert.equal(footer.querySelector('.ag-cs-inline-stats')?.textContent, '1 轮 2 步 · 10.3k tok · 90% 缓存');
-    footer.querySelector('.ag-cs-inline-stats')?.dispatch('click');
+    const completedStats = footer.querySelector('.ag-cs-inline-stats');
+    assert.equal(completedStats?.textContent, '75.0 tok/s · 缓存 10.0%');
+    assert.equal(completedStats?.hasAttribute('data-low-cache'), true);
+    assert.match(completedStats?.title, /\/compact/);
+    completedStats?.dispatch('click');
     const pop = body.querySelector('.ag-cs-ctx-popover');
     assert.ok(pop);
-    assert.ok(pop.innerHTML.includes('734.0K'), `Expected updated 734.0K context window in popover, got ${pop.innerHTML}`);
+    assert.ok(contextMarkup(pop).includes('734.0K'), 'Expected updated 734.0K context window in popover');
+    assert.match(contextMarkup(pop), /gemini-4-hydrogen · TTFT 2\.00s · 75\.0 tok\/s/);
 
     vm.runInNewContext(cdp.REMOVE_EXPRESSION, sandbox);
     assert.equal(footer.querySelector('.ag-cs-inline-stats'), null);
@@ -1621,12 +1802,13 @@ test('new conversation renders bottom-right ring and inline tokens info on home 
   }
 });
 
-test('Q&A takeover card, side-question panel, and running tasks clear Clawd mascot without double spacing', async () => {
+test('Clawd respects composer clearance and signboard controls', async () => {
   const timers = new Set();
   const makeEl = (tag, opts = {}) => {
     const attrs = new Map(Object.entries(opts.attrs || {}));
     const classes = new Set((opts.className || '').split(/\s+/).filter(Boolean));
     const children = [];
+    const listeners = new Map();
     const matchesSimple = (node, simple) => {
       let rest = simple.trim();
       if (!rest) return false;
@@ -1718,8 +1900,10 @@ test('Q&A takeover card, side-question panel, and running tasks clear Clawd masc
       getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
       hasAttribute(k) { return attrs.has(k); },
       removeAttribute(k) { attrs.delete(k); },
-      addEventListener() {},
+      matches(sel) { return matchesChain(this, sel); },
+      addEventListener(type, handler) { listeners.set(type, handler); },
       removeEventListener() {},
+      emit(type, options = {}) { listeners.get(type)?.({ stopPropagation() {}, ...options }); },
       getContext() { return null; },
       getBoundingClientRect() { return { left: 0, top: 0, right: 640, bottom: 40, width: 640, height: 40 }; },
       animate() { return { cancel() {}, finished: Promise.resolve() }; },
@@ -1819,6 +2003,7 @@ test('Q&A takeover card, side-question panel, and running tasks clear Clawd masc
 
     // 1. Q&A takeover card alone: wrapper raised by 46px with data-ag-cs-takeover="1"
     assert.equal(takeoverWrap.getAttribute('data-ag-cs-takeover'), '1');
+    assert.equal(card.getAttribute('data-ag-cs-aura'), 'decision');
     assert.equal(takeoverWrap.style.getPropertyValue('margin-bottom'), '46px');
     assert.equal(queuedWrap.hasAttribute('data-ag-cs-queued'), false);
     assert.equal(runningWrap.hasAttribute('data-ag-cs-queued'), false);
@@ -1861,6 +2046,65 @@ test('Q&A takeover card, side-question panel, and running tasks clear Clawd masc
     sandbox.window.__agClaudeStyle.refreshConfig(cdp.DEFAULT_CONFIG);
     assert.equal(takeoverWrap.getAttribute('data-ag-cs-takeover'), '1');
     assert.equal(takeoverWrap.style.getPropertyValue('margin-bottom'), '46px');
+
+    const signKey = 'ag-cs-crab-signboard-v1';
+    const seedUnfed = () => sandbox.localStorage.setItem(signKey, JSON.stringify({ sessions: 2 }));
+    const sign = () => card.querySelector('.ag-cs-crab-signboard');
+    const tickle = () => {
+      const hit = card.querySelector('.ag-cs-crab-hit');
+      for (let i = 0; i < 4; i++) {
+        const pointer = { button: 0, pointerId: 1, clientX: 10, clientY: 5 };
+        hit.emit('pointerdown', pointer);
+        hit.emit('pointerup', pointer);
+      }
+    };
+    const opened = [];
+    sandbox.open = (...args) => opened.push(args);
+    seedUnfed();
+    tickle();
+    assert.equal(sign(), null, 'takeover card suppresses the sign');
+    takeoverWrap.remove();
+    sandbox.window.__agClaudeStyle.refreshConfig(cdp.DEFAULT_CONFIG);
+    tickle();
+    assert.equal(sign()?.getAttribute('data-kind'), 'star');
+    assert.ok(sign().querySelector('.ag-cs-crab-signboard-close')?.hasAttribute('aria-label'));
+
+    sign().querySelectorAll('.ag-cs-crab-signboard-actions button')[1].emit('click');
+    assert.equal(JSON.parse(sandbox.localStorage.getItem(signKey)).starFed, true);
+    assert.equal(sign()?.getAttribute('data-kind'), 'celebration');
+    assert.match(sign().textContent, /蟹粮真香/);
+    assert.deepEqual(opened, []);
+    sandbox.window.__agClaudeStyle.refreshConfig({ ...cdp.DEFAULT_CONFIG, focusMode: true });
+    assert.equal(sign(), null);
+    tickle();
+    assert.equal(sign(), null, 'focus mode suppresses the sign');
+
+    sandbox.window.__agClaudeStyle.refreshConfig(cdp.DEFAULT_CONFIG);
+    seedUnfed();
+    tickle();
+    sign().querySelector('.ag-cs-crab-signboard-feed').emit('click');
+    assert.deepEqual(opened, [[
+      'https://github.com/junjiemi23-ship-it/agy-claude-style-focus', '_blank', 'noopener,noreferrer',
+    ]]);
+    assert.equal(sign()?.getAttribute('data-kind'), 'celebration');
+    sandbox.window.__agClaudeStyle.refreshConfig({ ...cdp.DEFAULT_CONFIG, crabSignboard: 'off' });
+    assert.equal(sign(), null);
+    tickle();
+    assert.equal(sign(), null);
+
+    sandbox.window.__agClaudeStyle.refreshConfig(cdp.DEFAULT_CONFIG);
+    seedUnfed();
+    tickle();
+    sign().querySelector('.ag-cs-crab-signboard-close').emit('click');
+    assert.equal(JSON.parse(sandbox.localStorage.getItem(signKey)).starDismissed, true);
+    assert.equal(sign(), null);
+    tickle();
+    assert.match(sign()?.getAttribute('data-kind') ?? '', /^(almanac|praise)$/);
+    assert.doesNotMatch(sign().textContent, /Star/);
+
+    rtcWrap.insertBefore(takeoverWrap, contentsWrap);
+    sandbox.window.__agClaudeStyle.refreshConfig(cdp.DEFAULT_CONFIG);
+    assert.equal(sign(), null);
     vm.runInNewContext(cdp.REMOVE_EXPRESSION, sandbox);
     assert.equal(takeoverWrap.hasAttribute('data-ag-cs-takeover'), false);
     assert.equal(takeoverWrap.style.getPropertyValue('margin-bottom'), '');
@@ -2200,7 +2444,7 @@ test('ring and popover stay live despite static trajectorySummaries and non-root
     await new Promise((r) => setTimeout(r, 40));
     const pop = body.querySelector('.ag-cs-ctx-popover');
     assert.ok(pop, 'Expected context popover to open on ring click');
-    assert.ok(pop.innerHTML.includes('25.0%'), `Expected popover to refresh to 25.0% remaining, got ${pop.innerHTML}`);
+    assert.ok(contextMarkup(pop).includes('25.0%'), 'Expected popover to refresh to 25.0% remaining');
 
     vm.runInNewContext(cdp.REMOVE_EXPRESSION, sandbox);
   } finally {
@@ -3541,8 +3785,8 @@ test('remote (cloud) conversation populates Token HUD, top bar, turn badges, and
     const botBar = card.querySelector('.ag-cs-hud-bottom-bar');
     assert.ok(statsBtn && ringBtn && topBar && botBar);
 
-    // Inline stats reflects real remote calls, steps, speed, total tokens & cache hit
-    assert.match(statsBtn.textContent, /^2 轮 5 步 · 200 tok\/s · 101\.4k tok · 80% 缓存$/);
+    // Remote metadata supplies cache values without direct stream timings.
+    assert.equal(statsBtn.textContent, '缓存 92.6%');
     // Ring stays in quota mode (72%) while Top HUD bar consistently shows context % & 1.05M window!
     assert.equal(ringBtn.querySelector('span')?.textContent, '72%');
     assert.ok(topBar.innerHTML.includes('剩余 95%'), `Expected top bar context remaining 95%, got ${topBar.innerHTML}`);
@@ -3561,8 +3805,8 @@ test('remote (cloud) conversation populates Token HUD, top bar, turn badges, and
     await new Promise((r) => setTimeout(r, 40));
     const pop = body.querySelector('.ag-cs-ctx-popover');
     assert.ok(pop);
-    assert.ok(pop.innerHTML.includes('1.05M'));
-    assert.ok(pop.innerHTML.includes('Gemini 4 Hydrogen (High)'));
+    assert.ok(contextMarkup(pop).includes('1.05M'));
+    assert.ok(contextMarkup(pop).includes('Gemini 4 Hydrogen (High)'));
 
     assert.equal(getCascadeCalls, 0);
 
@@ -3799,7 +4043,7 @@ test('fallback to createAgentStateProviderForConvo when getCascadeTrajectory thr
 
     assert.equal(getCascadeAttempts, 1, 'Should attempt getCascadeTrajectory once then remember cloud-only failure');
     assert.ok(tempProviderDisposed >= 1, 'Temporary agentStateProvider must be disposed after snapshot');
-    assert.match(footer.querySelector('.ag-cs-inline-stats')?.textContent || '', /^1 轮 2 步 · 150 tok\/s · 30\.3k tok · 60% 缓存$/);
+    assert.equal(footer.querySelector('.ag-cs-inline-stats')?.textContent, '缓存 60.0%');
     assert.equal(footer.querySelector('.ag-cs-context-ring span')?.textContent, '97%');
 
     vm.runInNewContext(cdp.REMOVE_EXPRESSION, sandbox);
@@ -4085,8 +4329,8 @@ test('hudBottomBar triggers quota fetch in context mode, low-context triggers /c
     await new Promise((r) => setTimeout(r, 40));
     const pop = body.querySelector('.ag-cs-ctx-popover');
     assert.ok(pop);
-    assert.ok(pop.innerHTML.includes('ag-cs-ctx-warn-banner'));
-    assert.ok(!pop.innerHTML.includes('ag-cs-ctx-cost'));
+    assert.ok(contextMarkup(pop).includes('ag-cs-ctx-warn-banner'));
+    assert.ok(!contextMarkup(pop).includes('ag-cs-ctx-cost'));
 
     assert.equal(pop.querySelector('button[data-ctx-act="export"]'), null);
     const copyBtn = pop.querySelector('button[data-ctx-act="copy"]');
@@ -4342,8 +4586,8 @@ test('unmountRipple tolerates zero-size .agy-home (field=null) and copy honestly
     await new Promise((r) => setTimeout(r, 40));
     const pop = body.querySelector('.ag-cs-ctx-popover');
     assert.ok(pop);
-    assert.doesNotMatch(pop.innerHTML, /部分参考|Ref\. API|ag-cs-ctx-cost/);
-    assert.doesNotMatch(pop.innerHTML, /~\$/);
+    assert.doesNotMatch(contextMarkup(pop), /部分参考|Ref\. API|ag-cs-ctx-cost/);
+    assert.doesNotMatch(contextMarkup(pop), /~\$/);
 
     // Copy failure/success feedback remains, while the export action is absent.
     assert.equal(pop.querySelector('button[data-ctx-act="export"]'), null);

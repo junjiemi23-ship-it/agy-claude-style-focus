@@ -4,9 +4,10 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { execFileSync, spawn } = require('child_process');
+const { PALETTE_OPTIONS } = require('./focus-core');
 
 const STYLE_ID = 'ag-claude-style-css';
-const PLUGIN_VERSION = '2.3.0';
+const PLUGIN_VERSION = '2.4.0';
 const SETTING_BINDING = '__agClaudeStyleSetting';
 const STARTUP_GRACE_SECONDS = 90;
 const IS_MAC = process.platform === 'darwin';
@@ -29,11 +30,15 @@ const DEFAULT_CONFIG = {
   homeRipple: true,
   composerRestyle: true,
   mascot: 'crab',
+  crabSignboard: 'auto',
   logoInk: 'accent',
   inlineStats: true,
   ringMode: 'dual',
   turnBadges: true,
   focusMode: false,
+  historyNavigation: true,
+  quickContextMenu: true,
+  followUpSuggestions: true,
   sprintMinutes: '25',
   meteorRide: 'auto',
   costGuard: true,
@@ -57,16 +62,20 @@ const DEFAULT_CONFIG = {
 // Shared declarative schema consumed by inject.js and installer build manifests.
 const CONFIG_VALIDATORS = {
   language: ['zh-CN', 'zh-TW', 'yue', 'en', 'ja'],
-  palette: ['obsidian', 'claude', 'host'],
+  palette: PALETTE_OPTIONS,
   homeLayout: ['studio', 'classic', 'off'],
   homeRipple: 'boolean',
   composerRestyle: 'boolean',
   mascot: ['crab', 'off'],
+  crabSignboard: ['auto', 'care', 'off'],
   logoInk: ['accent', 'foreground'],
   inlineStats: 'boolean',
   ringMode: ['dual', 'context', 'quota'],
   turnBadges: 'boolean',
   focusMode: 'boolean',
+  historyNavigation: 'boolean',
+  quickContextMenu: 'boolean',
+  followUpSuggestions: 'boolean',
   sprintMinutes: ['off', '25', '45'],
   meteorRide: ['auto', 'manual', 'off'],
   costGuard: 'boolean',
@@ -420,7 +429,7 @@ const REMOVE_EXPRESSION = `(() => {
     if (root.getAttribute('data-ag-cjk') === '1') root.removeAttribute('data-ag-cjk');
   }
   const nodes = document.querySelectorAll(
-    'style#${STYLE_ID}, style#ag-token-hud-style, .ag-cs-home-panel-seat, .ag-cs-ripple-host, .ag-cs-ripple-canvas, .ag-cs-crab, .ag-cs-meteor-stage, .ag-cs-wish-toast, .ag-cs-sprint-pill, .ag-cs-cost-guard-bar, .ag-cs-inline-stats, .ag-cs-context-ring, .ag-cs-ctx-popover, .ag-cs-effort-popover, .ag-cs-perf-backdrop, .ag-cs-smooth-caret, .ag-cs-turn-bar, .ag-cs-hud-top-bar, .ag-cs-hud-bottom-bar, .ag-cs-hud-rim-progress, .ag-cs-hud-footer-chip, #ag-cs-settings-sec, .ag-th-top-bar, .ag-th-bottom-bar, .ag-th-rim-progress, .ag-th-footer-chip, .ag-th-popover, .ag-th-turn-bar, .ag-th-reopen-pill'
+    'style#${STYLE_ID}, style#ag-token-hud-style, .ag-cs-home-panel-seat, .ag-cs-ripple-host, .ag-cs-ripple-canvas, .ag-cs-crab, .ag-cs-meteor-stage, .ag-cs-wish-toast, .ag-cs-crab-signboard, .ag-cs-prefix-ghost, .ag-cs-sprint-pill, .ag-cs-cost-guard-bar, .ag-cs-inline-stats, .ag-cs-context-ring, .ag-cs-ctx-popover, .ag-cs-effort-popover, .ag-cs-perf-backdrop, .ag-cs-smooth-caret, .ag-cs-turn-bar, .ag-cs-hud-top-bar, .ag-cs-hud-bottom-bar, .ag-cs-hud-rim-progress, .ag-cs-hud-footer-chip, #ag-cs-settings-sec, .ag-th-top-bar, .ag-th-bottom-bar, .ag-th-rim-progress, .ag-th-footer-chip, .ag-th-popover, .ag-th-turn-bar, .ag-th-reopen-pill'
   );
   nodes.forEach((n) => n.remove());
   return { removed: nodes.length };

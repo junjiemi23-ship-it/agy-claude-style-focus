@@ -6,6 +6,13 @@ const require = createRequire(import.meta.url);
 const effortCore = require('../effort-core.js');
 const perfAssets = require('../perf-assets.js');
 
+test('crystal effort rendering recognizes Auto and honors a host lock first', () => {
+  assert.equal(effortCore.crystalEffortMode('Gemini (Auto)', '', false), 'auto');
+  assert.equal(effortCore.crystalEffortMode('Gemini', '自动', false), 'auto');
+  assert.equal(effortCore.crystalEffortMode('Gemini (Auto)', 'Auto', true), 'locked');
+  assert.equal(effortCore.crystalEffortMode('Automatic Safety (High)', 'High', false), '');
+});
+
 test('resolveClaudeEffortSteps groups model variants in ascending strength and falls back cleanly', () => {
   const options = [
     { label: 'Gemini 4 Hydrogen XHigh' },

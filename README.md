@@ -9,7 +9,7 @@
 零修改原版 `app.asar` 安装文件 · 官方自动更新永不掉汉化 · 平时 **0 后台进程常驻** · 一键无痕卸载还原
 
 <p>
-  <a href="https://github.com/junjiemi23-ship-it/agy-claude-style-focus/releases"><img src="https://img.shields.io/badge/Windows_安装包-v2.3.0_一键下载-2563EB?style=for-the-badge&logo=windows" alt="Download Windows Installer" /></a>
+  <a href="https://github.com/junjiemi23-ship-it/agy-claude-style-focus/releases"><img src="https://img.shields.io/badge/Windows_安装包-v2.4.0_一键下载-2563EB?style=for-the-badge&logo=windows" alt="Download Windows Installer" /></a>
   <a href="#四大二创核心升级"><img src="https://img.shields.io/badge/满血汉化-4955%2B_词条免拆包-10B981?style=for-the-badge" alt="4955+ Chinese Entries" /></a>
   <a href="#小螃蟹星轨互动全图鉴"><img src="https://img.shields.io/badge/星轨彩蛋-流星巡游_%26_点击许愿-F59E0B?style=for-the-badge" alt="Meteor Wish Easter Egg" /></a>
 </p>
@@ -34,12 +34,12 @@
 
 1. **解决什么问题**：重度使用 Google Antigravity 写代码与跑多智能体任务时，有四个长期痛点——① **传统汉化易失效**：修改 `app.asar` 的硬补丁每次遇到官方静默小版本升级（如 `2.33 → 2.34`）就会被覆盖打回英文，还得重新核对哈希打补丁；② **深度思考缺静默开关**：界面动效平时好看，但赶工调试时缺少一键收起视觉干扰的专注模式；③ **算力余量盲区**：单圆环无法同时盯住「当前上下文」与「账号总配额」，粘贴长日志或单轮工具暴增时容易误烧高价模型额度；④ **桌宠互动单一**：输入框小螃蟹长期只待在原地，缺少惊喜感。
 2. **怎么发现这个问题**：在日常高频使用 Antigravity `2.34.0` 完成复杂工程建模与多 Agent 协作时，亲历了客户端升级后汉化丢失、切换界面开关繁琐以及长上下文突增吃空配额的真实困扰。
-3. **怎么解决的**：打造了本二创增强版 **`agy-claude-style-focus`（v2.3.0）**——在零侵入 CDP 动态注入架构之上，**深度融合 4,955+ 精确词条与 501 条动态正则的满血反重力汉化词库**（免改原文件，官方怎么升级都不掉中文），并原创开发了 `focus-core.js` 引擎：**小螃蟹流星御风巡游与空中点击许愿彩蛋**、**`Alt+Shift+F` 深潜专注模式 + 番茄冲刺金色庆典流星**、**外环上下文 + 内环配额双同心圆环**以及**大草稿/单轮暴增防烧钱守门员**。
+3. **怎么解决的**：`agy-claude-style-focus` v2.4.0 通过 CDP 加载 **4,955+ 精确词条与 501 条动态正则**，并加入可读取实测值的玻璃试管与配额预测、提问目录、长代码折叠、右键快捷操作、深潜专注和小螃蟹。
 
 ---
 
 <a id="四大二创核心升级"></a>
-## 🔥 四大二创核心升级一览（v2.3.0）
+## 🔥 核心亮点（v2.4.0）
 
 | 二创王牌模块 | 快捷键 / 触发方式 | 实际体验与解决痛点 |
 | --- | --- | --- |
@@ -47,6 +47,11 @@
 | **🌠 2. 小螃蟹流星御风巡游 & 空中许愿** | `Alt+Shift+M` 或 `Shift+单击小螃蟹`（闲置 ≥45s 亦会偶发） | 流星从输入框侧翼俯冲接起像素小螃蟹 `Clawd`，沿三次平滑抛物星轨横跨输入框滑翔一圈；**半空点中它立即爆出「✦ 许愿成功！灵感满格 ✦」星尘彩蛋**！ |
 | **🧘 3. 深潜专注模式 + 番茄冲刺庆典** | `Alt+Shift+F`（专注）<br/>`Alt+Shift+P`（番茄钟） | 开启专注后一键静默背景波纹与轮次徽章，小螃蟹戴上耳机安静陪伴并**强制禁飞防打扰**；底栏内嵌 `25/45 分钟` 冲刺胶囊，到点召唤**专属金色庆典流星**提醒休息 2 分钟。 |
 | **🛡️ 4. 双同心电量圆环 + Token 成本守门员** | 默认启用 `dual` 双环<br/>`Alt+Shift+T` 瞬开面板 | 右下角圆环同屏双显**外环（当前上下文剩余 %）+ 内环（账号模型配额剩余 %）**；当输入草稿 `≥ 4,000 tok` 或上轮暴增 `≥ 15,000 tok` 时弹出琥珀色预警条，支持一键 `/compact`。 |
+| **玻璃试管、实测底栏与配额预测** | 圆环浮窗、模型配额页、输入框底栏 | 三档水位显示上下文占比。可用时显示模型 ID、TTFT、吐字速率和缓存命中率。配额按重置窗口累计采样，刷新后保留。 |
+| **提问导轨与长代码工具** | `Alt+↑/↓` 或悬停会话右侧刻度 | 搜索提问目录并跳到气泡。输出完成的 48 行以上代码可折叠为前 12 行，原生复制顶栏支持吸顶。 |
+| **四套配色与低干扰状态反馈** | 设置 → 外观 | 冷暖深浅四套配色可跟随系统。输入框用微光提示待决策、异常、长轮次完成，Auto 或宿主锁定的推理轨道显示银白切面。 |
+| **上下文右键菜单** | 右键文件路径或已选中的对话文字 | 复制路径、填入 `@引用`、引用追问或填入 `/compact`。按住 Shift 右键可打开原生菜单。 |
+| **双核零配额幽灵补全** | 空框按 `Tab`；单行输入按 `Tab` / `→` | 空框提取回复末尾建议、推荐选项或中英行动确认；敲字时基于本地历史提供 `zsh` 式前缀灰字联想（`Tab` 整句、`→` 逐词、`Esc` 收起），0 额外模型调用。 |
 
 ---
 
@@ -55,11 +60,11 @@
 
 ### 🪟 Windows 一键安装（推荐 · 无需安装 Node.js）
 
-1. 前往本仓库 **[Releases 页面](https://github.com/junjiemi23-ship-it/agy-claude-style-focus/releases)** 下载最新单文件安装器 **`AGY-Claude-Style-v2.3.0-Windows-x64.exe`**。
+1. 从 **[Releases 页面](https://github.com/junjiemi23-ship-it/agy-claude-style-focus/releases)** 获取已发布的安装包，或从对应版本源码构建 **`AGY-Claude-Style-v2.4.0-Windows-x64.exe`**。
 2. 双击运行，保持默认选中的 **「免后台常驻 · 随 Antigravity 启动并自动退出（推荐）」** 并点击安装：
    - **平时 0 后台进程常驻、不开机自启、不改任何原版安装文件**。
    - 桌面与开始菜单会自动生成 **`Antigravity (AGY Claude Style)`** 启动快捷方式。
-3. **启动生效**：双击桌面的 **`Antigravity (AGY Claude Style)`** 快捷方式打开反重力（若原窗口已打开，会自动温和重启一次挂接调试端口）；在左下角 `设置 → 外观` 确认主题为 **深色（Dark）**，即可呈现最佳深邃蓝黑（`obsidian`）视觉效果！
+3. 双击桌面的 **`Antigravity (AGY Claude Style)`** 快捷方式启动。在 **设置 → 外观** 选择配色，默认使用深空黑曜。
 
 > **💡 双桌面图标小贴士**：安装后桌面原有的 `Antigravity` 图标仍可保留——日常点新图标享受满血汉化与二创增强；万一未来官方大改版界面变动，点原图标即可秒回官方原生纯净模式，会话、账号与插件数据 100% 互通。
 
@@ -87,7 +92,7 @@ npm run remove
 Windows 安装器亦支持静默命令行控制：
 ```powershell
 # 静默托管模式安装：
-.\AGY-Claude-Style-v2.3.0-Windows-x64.exe --silent --managed --desktop-shortcut
+.\AGY-Claude-Style-v2.4.0-Windows-x64.exe --silent --managed --desktop-shortcut
 
 # 一键静默无痕卸载：
 Start-Process "$env:LOCALAPPDATA\agy-claude-style\agy-claude-style-installer.exe" -ArgumentList "--uninstall","--silent" -Wait
@@ -113,6 +118,7 @@ Start-Process "$env:LOCALAPPDATA\agy-claude-style\agy-claude-style-installer.exe
 | 🏆 **番茄钟金色庆典流星** | 底栏 `25:00 / 45:00` 番茄冲刺倒计时结束瞬间 | 召唤加长尾迹的**金色庆典流星**带着小螃蟹撒花巡游，弹出起身喝水休息 2 分钟提示 |
 | 🎧 **深潜戴耳机陪读** | 按 **`Alt + Shift + F`** 开启深潜专注模式 | 自动屏蔽摸鱼小动作与自动流星，安安静静戴上小耳机 (`music`) 陪你攻克难题 |
 | 👉 **戳钳子 / 挠痒痒 / 拎起来** | 单击左右侧 / `450ms` 连点 4 下 / 按住左键拖拽 | 害羞扭头 (`poke`)、翻肚皮爆笑 (`tickle`)、悬空手舞足蹈 (`drag`)，挂机满 60s 还会打呼噜 (`sleeping`) |
+| 🪧 **举牌讨蟹粮与护肝夸夸（v2.4.0）** | 偶尔在连点 4 下或合适的空闲时机触发 | 默认讨粮牌最多出现两次。点「投喂一颗」打开 GitHub 仓库，点「已投喂」可直接进入休息提醒与夸夸模式。关闭讨粮牌后，自动模式只在连点时举夸夸牌 |
 
 ---
 
@@ -124,14 +130,14 @@ Start-Process "$env:LOCALAPPDATA\agy-claude-style\agy-claude-style-installer.exe
 2. **大草稿与单轮激增守门员 (`costGuard`)**：
    - 粘贴超长报错日志（草稿预估 `≥ 4,000 tok`）或某轮工具调用单次吃掉 `≥ 15,000 tok` 时，输入框顶端立即亮起琥珀色预警栏，点一下 `/compact` 即可填入压缩指令。
 3. **Studio 字符波纹首页与书籍折算标尺**：
-   - 新建会话页内置可点击触发水波扩散的字符矩阵场、本地会话热力图、模型消耗柱状图及 **60+ 本经典名著 Token 折算标尺**；内置 `obsidian`（深邃蓝黑）、`claude`、`host` 三套配色、丝滑插值打字光标与三风格推理强度滑块。
+   - 新建会话页包含字符矩阵波纹、本地会话热力图、模型消耗柱状图和 Token 折算标尺。外观提供 `obsidian`、`warm`、`crystal`、`alabaster`、`auto`、`claude`、`host`，以及平滑光标和三种推理滑块风格。
 
 ---
 
 <a id="配置与快捷键速查"></a>
 ## ⚙️ 全局快捷键与可视化配置
 
-打开 Antigravity **`设置 → 外观`** 拉到底部，即可直接点击 **4 大分组共 24 项实时热更新开关**（无需重启，`<2KB` 轻量同步并原子持久化至 `%LOCALAPPDATA%\agy-claude-style\config.json`）：
+打开 Antigravity **设置 → 外观** 并滚动到底部，可即时调整四组设置。Windows 托管版保存至 `%LOCALAPPDATA%\agy-claude-style\config.json`。
 
 ### ⌨️ 全局键盘快捷键
 
@@ -141,6 +147,12 @@ Start-Process "$env:LOCALAPPDATA\agy-claude-style\agy-claude-style-installer.exe
 | **`Alt + Shift + F`** | 一键开启 / 退出「深潜专注模式」（隐藏波纹与徽章、小螃蟹安静戴耳机、暂停自动流星） |
 | **`Alt + Shift + P`** | 启动 / 暂停底栏番茄冲刺倒计时（右键点击底栏胶囊可重置时间） |
 | **`Alt + Shift + T`** | 免鼠标一键展开 / 关闭右下角 4 标签页 Token 深度遥测浮窗 |
+| **`Alt + ↑ / ↓`** | 在输入框外跳到上一条或下一条已挂载的用户提问，深潜专注时仍可用 |
+| **悬停会话右侧刻度** | 展开提问目录，输入关键词筛选后跳转 |
+| **右键文件路径 / 选区** | 打开复制路径、填入引用或压缩指令入口 |
+| **`Shift + 右键`** | 打开宿主原生右键菜单 |
+| **`Tab` / `→`** | 空框时 `Tab` 填入预判回复草稿；单行敲字出现本地历史前缀幽灵后缀时，`Tab` 整条补全、`→` 逐词补全 |
+| **`Esc`** | 在输入框内收起当轮灰字建议或当前前缀补全 |
 
 <details>
 <summary>📋 <b>点此展开完整 <code>config.json</code> 字段参考表</b></summary>
@@ -148,21 +160,33 @@ Start-Process "$env:LOCALAPPDATA\agy-claude-style\agy-claude-style-installer.exe
 | 配置键 | 可选值 / 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
 | `language` | `'zh-CN'` \| `'zh-TW'` \| `'yue'` \| `'en'` \| `'ja'` | `'zh-CN'` | 全局界面语言（`zh-CN` 内置 4,955+ 词条满血汉化扩展） |
-| `palette` | `'obsidian'` \| `'claude'` \| `'host'` | `'obsidian'` | 配色方案（推荐深色模式下使用 `obsidian` 深邃蓝黑） |
+| `palette` | `'obsidian'` \| `'warm'` \| `'crystal'` \| `'alabaster'` \| `'auto'` \| `'claude'` \| `'host'` | `'obsidian'` | 深空黑曜、暖炭玄岩、白昼冷晶、暖白画册、跟随系统、Claude 或跟随宿主。系统浅色使用 `alabaster`，深色使用 `obsidian`。 |
 | `ringMode` | `'dual'` \| `'context'` \| `'quota'` | `'dual'` | 右下角圆环模式（默认 `dual` 外环上下文 + 内环配额同显） |
+| `inlineStats` | `boolean` | `true` | 底栏实测速率、缓存命中率或 token 摘要 |
 | `focusMode` | `boolean` | `false` | 深潜专注抗干扰模式（`Alt+Shift+F`） |
+| `historyNavigation` | `boolean` | `true` | 同时控制提问章节导轨、筛选目录和 `Alt+↑/↓` |
+| `quickContextMenu` | `boolean` | `true` | 对话区文件路径和选区的右键快捷操作 |
+| `followUpSuggestions` | `boolean` | `true` | 双核零配额幽灵补全（空框回复末尾预判 + 单行输入本地历史前缀联想，`Tab` 整条、`→` 逐词、`Esc` 收起，0 模型调用） |
 | `sprintMinutes` | `'25'` \| `'45'` \| `'off'` | `'25'` | 底栏番茄冲刺计时胶囊时长（`Alt+Shift+P`） |
 | `meteorRide` | `'auto'` \| `'manual'` \| `'off'` | `'auto'` | 流星御风巡游触发策略（自动闲置偶发 / 仅快捷键 / 关闭） |
 | `costGuard` | `boolean` | `true` | 大草稿（≥4k tok）与单轮暴增（≥15k tok）预警栏 |
 | `mascot` | `'crab'` \| `'off'` | `'crab'` | 像素小螃蟹 `Clawd` 开关 |
+| `crabSignboard` | `'auto'` \| `'care'` \| `'off'` | `'auto'` | 在小螃蟹设置下选择讨粮与夸夸、仅护肝夸夸、关闭举牌。安装后的第一次会话不弹讨粮牌 |
 | `homeLayout` | `'studio'` \| `'classic'` \| `'off'` | `'studio'` | 新建对话首页仪表盘布局 |
 | `homeRipple` | `boolean` | `true` | 首页字符矩阵水波纹动效 |
 | `composerRestyle` | `boolean` | `true` | 极简输入框与底栏重排 |
+| `logoInk` | `'accent'` \| `'foreground'` | `'accent'` | 标志用主题强调色或正文色 |
 | `smoothCaret` | `boolean` | `true` | 丝滑插值打字光标动画 |
 | `effortSliderStyle` | `'claude'` \| `'chatgpt'` \| `'liangwufeng'` | `'claude'` | 推理档位滑块弹窗风格 |
+| `effortAccent` | `boolean` | `true` | 强调推理等级配色 |
+| `performanceBackdrop` | `'off'` \| `'card'` \| `'page'` | `'card'` | 性能滑块背景范围 |
 | `turnBadges` | `boolean` | `true` | 每轮回复底部 `#T` 用量与速率徽章 |
 | `hudTopBar` / `hudBottomBar` / `hudRimProgress` / `hudFooterChip` / `hudCompact` | `boolean` | `false` | 可选环绕式 HUD 增强组件 |
+| `sidebarRestyle` / `sidebarCompact` | `boolean` | `true` / `false` | 侧栏样式增强和紧凑模式 |
+| `placeholderStyle` | `'studio'` \| `'host'` | `'studio'` | 工作台或宿主输入占位词 |
 | `autoRelaunchWithCdp` | `boolean` | `true` | 检测到未开 CDP 的 2.33+ 实例时自动温和重启接管 |
+| `exitOnHostClose` | `boolean` | `false` | 宿主关闭时退出 Node watcher |
+| `pollIntervalMs` | `250–60000` 毫秒 | `2500` | 宿主状态轮询间隔 |
 
 </details>
 

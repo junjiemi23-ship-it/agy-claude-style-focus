@@ -1058,3 +1058,152 @@ test('computeRingTelemetry dual mode and evaluateCostGuard detect draft/turn spi
   assert.equal(spiked.spikeTurn, 3);
   assert.equal(spiked.spikeTokens, 21000);
 });
+
+test('computeContextVial uses nominal capacity without context limits and scales with observed limits', () => {
+  const empty = usageCore.computeContextVial(usageCore.analyzeActiveConversation(null));
+  assert.equal(empty.hasUsage, false);
+  assert.equal(empty.nominal, true);
+  assert.equal(empty.capacityTokens, 512000);
+  assert.deepEqual(empty.ticks.map((tick) => tick.tokens), [128000, 256000, 384000]);
+
+  const live = usageCore.analyzeActiveConversation({
+    contextWindowUsage: { estimatedTokensUsed: 0, maxContextTokens: 200000 },
+  });
+  const vial = usageCore.computeContextVial(live);
+  assert.equal(vial.hasUsage, true);
+  assert.equal(vial.nominal, false);
+  assert.equal(vial.usedPct, 0);
+  assert.deepEqual(vial.ticks, [{ pct: 25, tokens: 50000 }, { pct: 50, tokens: 100000 }, { pct: 75, tokens: 150000 }]);
+  for (const [used, pct, tone] of [[59, 59, 'blue'], [60, 60, 'amber'], [85, 85, 'amber'], [86, 86, 'red'], [150, 100, 'red']]) {
+    const state = usageCore.computeContextVial({ contextUsed: used, maxContextTokens: 100 });
+    assert.equal(state.usedPct, pct);
+    assert.equal(state.tone, tone);
+  }
+});
+
+test('computeQuotaForecasts averages declines from the first sample independently per pool and reset', () => {
+  const start = 1_700_000_000;
+  function snapshot(shortPct, longPct, otherPct, reset = start + 3600, invalid = false) {
+    return usageCore.normalizeQuotaData({ groups: [
+      { displayName: 'One', buckets: [
+        { bucketId: 'shared', window: '5h', remaining: invalid ? { case: 'remainingFraction' } : undefined, remainingPct: shortPct, resetTime: reset },
+        { bucketId: 'shared', window: 'weekly', remainingPct: longPct, resetTime: start + 3600 },
+      ] },
+      { displayName: 'Two', buckets: [{ bucketId: 'shared', window: '5h', remainingPct: otherPct, resetTime: start + 3600 }] },
+    ] });
+  }
+  const startSnapshot = snapshot(80, 80, 80);
+  const [one, two] = startSnapshot.groups;
+  const short = usageCore.quotaForecastKey(one, one.b5h);
+  const weekly = usageCore.quotaForecastKey(one, one.bWeek);
+  const other = usageCore.quotaForecastKey(two, two.b5h);
+  let sampled = usageCore.computeQuotaForecasts(startSnapshot, undefined, start * 1000);
+  assert.equal(sampled.forecasts.get(short).status, 'sampling');
+  sampled = usageCore.computeQuotaForecasts(startSnapshot, sampled.history, (start + 200) * 1000);
+  assert.equal(sampled.forecasts.get(short).status, 'sampling');
+  sampled = usageCore.computeQuotaForecasts(snapshot(20, 79, 80), sampled.history, (start + 600) * 1000);
+  assert.deepEqual(sampled.forecasts.get(short), { status: 'depletes', timeToEmptyMs: 200_000 });
+  assert.deepEqual(sampled.forecasts.get(weekly), { status: 'enough', timeToEmptyMs: 47_400_000 });
+  assert.equal(sampled.forecasts.get(other).status, 'sampling');
+
+  sampled = usageCore.computeQuotaForecasts(snapshot(19, 79, 80, start + 3600, true), sampled.history, (start + 700) * 1000);
+  assert.equal(sampled.forecasts.get(short).status, 'sampling');
+  sampled = usageCore.computeQuotaForecasts(snapshot(10, 79, 80, start), sampled.history, (start + 800) * 1000);
+  assert.equal(sampled.forecasts.get(short).status, 'sampling');
+  sampled = usageCore.computeQuotaForecasts(snapshot(10, 79, 80), sampled.history, (start + 900) * 1000);
+  assert.deepEqual(sampled.forecasts.get(short), { status: 'depletes', timeToEmptyMs: 900_000 * 10 / 70 });
+  sampled = usageCore.computeQuotaForecasts(snapshot(15, 79, 80), sampled.history, (start + 1000) * 1000);
+  assert.equal(sampled.forecasts.get(short).status, 'sampling', 'upward correction suspends forecasting without moving the original anchor');
+  sampled = usageCore.computeQuotaForecasts(snapshot(10, 79, 80, start + 7200), sampled.history, (start + 1200) * 1000);
+  assert.equal(sampled.forecasts.get(short).status, 'sampling', 'a different reset cannot share samples');
+});
+
+test('steady quota prediction gates on elapsed time and cumulative drop, and survives a reload', () => {
+  const now = 1_700_000_000_000;
+  const resetSeconds = now / 1000 + 3600;
+  const source = (remainingPct) => ({
+    groups: [{ groupName: 'A', buckets: [{ id: 'pool', window: '5h', resetSeconds, remainingPct }] }],
+  });
+  const group = source(80).groups[0];
+  const key = usageCore.quotaForecastKey(group, group.buckets[0]);
+  let state = usageCore.computeQuotaForecasts(source(80), undefined, now);
+  state = usageCore.computeQuotaForecasts(source(79), state.history, now + 29_999);
+  assert.equal(state.forecasts.get(key).status, 'sampling');
+  state = usageCore.computeQuotaForecasts(source(78), state.history, now + 30_000);
+  assert.deepEqual(state.forecasts.get(key), { status: 'depletes', timeToEmptyMs: 1_170_000 });
+  const saved = usageCore.serializeQuotaHistory(state.history, now + 30_000);
+  const reloaded = usageCore.deserializeQuotaHistory(saved, now + 31_000);
+  const restored = usageCore.computeQuotaForecasts(source(78), reloaded, now + 31_000);
+  assert.deepEqual(restored.forecasts.get(key), state.forecasts.get(key));
+  assert.equal(usageCore.deserializeQuotaHistory(saved, resetSeconds * 1000).size, 0);
+  assert.equal(usageCore.deserializeQuotaHistory('not-json', now).size, 0);
+
+  let threshold = usageCore.computeQuotaForecasts(source(80), undefined, now);
+  threshold = usageCore.computeQuotaForecasts(source(79.95), threshold.history, now + 30_000);
+  assert.equal(threshold.forecasts.get(key).status, 'sampling');
+  threshold = usageCore.computeQuotaForecasts(source(79.9), threshold.history, now + 31_000);
+  assert.equal(threshold.forecasts.get(key).status, 'enough');
+
+  const many = source(80);
+  many.groups = Array.from({ length: 28 }, (_, index) => ({ ...group, groupName: String(index) }));
+  const bounded = usageCore.computeQuotaForecasts(many, undefined, now);
+  assert.equal(bounded.history.size, 24);
+  assert.equal(usageCore.deserializeQuotaHistory(usageCore.serializeQuotaHistory(bounded.history, now), now).size, 24);
+});
+
+test('semantic aura gets a terminal error only after execution stops and clears on a new turn', () => {
+  const step = (kind, status) => ({ status, step: { case: kind, value: {} } });
+  const steps = [step('userInput', 3), step('plannerResponse', 4), step('checkpoint', 3)];
+  assert.equal(usageCore.analyzeActiveConversation({ steps }).stoppedWithError, true);
+  assert.equal(usageCore.analyzeActiveConversation({ steps: [...steps, step('plannerResponse', 1)] }).stoppedWithError, false);
+  assert.equal(usageCore.analyzeActiveConversation({ steps: [...steps, step('plannerResponse', 3)] }).stoppedWithError, false);
+  assert.equal(usageCore.analyzeActiveConversation({ steps: [...steps, step('userInput', 3)] }).stoppedWithError, false);
+});
+
+test('latestCompleted exposes measured generator fields and keeps the last completed turn while streaming', () => {
+  const step = (status, name) => ({ status, step: { case: name, value: { response: 'answer' } } });
+  const gen = (stepIndex, value) => ({ stepIndices: [stepIndex], metadata: { value } });
+  const trajectory = {
+    steps: [step(3, 'userInput'), step(3, 'plannerResponse'), step(3, 'userInput'), step(1, 'plannerResponse')],
+    generatorMetadata: [
+      gen(1, { responseModel: 'model-slug', timeToFirstToken: '0.65s', streamingDuration: '2.4933155s',
+        usage: { inputTokens: 13100n, cacheReadTokens: 86900n, outputTokens: 187n } }),
+      gen(3, { modelDisplayName: 'Display label', model: 1, usage: { inputTokens: '1000', outputTokens: '120' } }),
+    ],
+  };
+  const measured = usageCore.analyzeActiveConversation(trajectory).latestCompleted;
+  assert.equal(measured.modelId, 'model-slug');
+  assert.equal(measured.ttftSeconds, 0.65);
+  assert.equal(measured.tokensPerSecond.toFixed(1), '75.0');
+  assert.equal(measured.cacheHitPct, 86.9);
+  assert.equal(measured.promptTokens, 100000);
+  assert.equal(measured.outputTokens, 187);
+
+  trajectory.steps[3].status = 3;
+  assert.deepEqual(usageCore.analyzeActiveConversation(trajectory).latestCompleted, {
+    modelId: null, ttftSeconds: null, tokensPerSecond: null, cacheHitPct: null, promptTokens: 1000, outputTokens: 120,
+  });
+  trajectory.generatorMetadata[1].metadata.value.usage.cacheReadTokens = '0';
+  assert.equal(usageCore.analyzeActiveConversation(trajectory).latestCompleted.cacheHitPct, 0);
+  trajectory.generatorMetadata[1].metadata.value.usage.outputTokens = 9007199254740993n;
+  assert.equal(usageCore.analyzeActiveConversation(trajectory).latestCompleted.outputTokens, null);
+});
+
+test('latestCompleted preserves step model ID and cache measurements without lifecycle timing guesses', () => {
+  const info = usageCore.analyzeActiveConversation({ steps: [{
+    status: 3,
+    metadata: {
+      createdAt: 1_700_000_000, viewableAt: 1_700_000_001, finishedGeneratingAt: 1_700_000_002,
+      modelInfo: { modelName: 'step-model-id' },
+      modelUsage: { inputTokens: '100000', cacheReadTokens: '50000', outputTokens: '70' },
+    },
+    step: { case: 'plannerResponse', value: { response: 'finished' } },
+  }] });
+  assert.equal(info.lastSpeed, 70, 'existing HUD timing retains its semantics');
+  const { cacheHitPct, ...measured } = info.latestCompleted;
+  assert.equal(cacheHitPct.toFixed(1), '33.3');
+  assert.deepEqual(measured, {
+    modelId: 'step-model-id', ttftSeconds: null, tokensPerSecond: null,
+    promptTokens: 150000, outputTokens: 70,
+  });
+});

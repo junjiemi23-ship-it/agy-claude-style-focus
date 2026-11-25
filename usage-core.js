@@ -733,6 +733,36 @@
     );
   }
 
+  function telemetryNumber(value) {
+    if (typeof value === 'bigint') {
+      const n = Number(value);
+      return Number.isSafeInteger(n) && n >= 0 ? n : null;
+    }
+    if (typeof value !== 'number' && !(typeof value === 'string' && value.trim())) return null;
+    const n = Number(value);
+    return Number.isFinite(n) && n >= 0 ? n : null;
+  }
+
+  function measuredCallTelemetry(usage, modelId, ttft, stream) {
+    const fresh = telemetryNumber(usage.inputTokens);
+    const read = telemetryNumber(usage.cacheReadTokens);
+    const write = telemetryNumber(usage.cacheWriteTokens);
+    const outputTokens = telemetryNumber(usage.outputTokens);
+    const hasPrompt = [fresh, read, write].some((n) => n !== null);
+    const validPrompt = [usage.inputTokens, usage.cacheReadTokens, usage.cacheWriteTokens]
+      .every((value) => value === undefined || telemetryNumber(value) !== null);
+    const promptTokens = hasPrompt && validPrompt ? (fresh || 0) + (read || 0) + (write || 0) : null;
+    const rawSpeed = stream > 0 && outputTokens > 0 ? outputTokens / stream : null;
+    return {
+      modelId: typeof modelId === 'string' ? modelId.trim() || null : null,
+      ttftSeconds: Number.isFinite(ttft) && ttft > 0 ? ttft : null,
+      tokensPerSecond: Number.isFinite(rawSpeed) && rawSpeed > 0 ? rawSpeed : null,
+      cacheHitPct: read !== null && promptTokens > 0 ? (read / promptTokens) * 100 : null,
+      promptTokens,
+      outputTokens,
+    };
+  }
+
   function isUserTurnBoundary(step) {
     if (!step || typeof step !== 'object') return false;
     if (step?.step?.case === 'userInput') return true;
@@ -884,6 +914,7 @@
 
     const callList = [];
     const callArrIndicesMap = new Map();
+    const completedCallTelemetry = new Map();
     let sumInput = 0;
     let sumCacheRead = 0;
     let sumCacheWrite = 0;
@@ -1050,6 +1081,17 @@
       };
       callList.push(callObj);
       if (arrIndices.length > 0) callArrIndicesMap.set(callObj, arrIndices);
+      const plannerSteps = arrIndices.map((idx) => steps[idx]).filter((st) => st?.step?.case === 'plannerResponse');
+      if (!plannerSteps.some((st) => [1, 2, 4, 6].includes(st.status))) {
+        const modelStep = plannerSteps.find((st) => st.metadata?.modelInfo?.modelName);
+        const usageSource = u === lastRetry?.usage ? lastRetry : val;
+        completedCallTelemetry.set(callObj, measuredCallTelemetry(
+          u,
+          val.responseModel || modelStep?.metadata?.modelInfo?.modelName,
+          durSec(usageSource.timeToFirstToken),
+          durSec(usageSource.streamingDuration)
+        ));
+      }
     }
 
     // Ingest AgentState.contextWindowUsage if present (live stream or remote future support)
@@ -1168,6 +1210,11 @@
         };
         callList.push(callObj);
         callArrIndicesMap.set(callObj, [idx]);
+        if (st.status === 3 || (st.status === undefined && finSec > 0)) {
+          completedCallTelemetry.set(callObj, measuredCallTelemetry(
+            mu, md.modelInfo?.modelName, durSec(md.timeToFirstToken), durSec(md.streamingDuration)
+          ));
+        }
       }
     }
 
@@ -1496,9 +1543,15 @@
     let isRunning = false;
     let isThinking = false;
     let hasError = false;
+    let terminalStatus = null;
     for (let i = 0; i < steps.length; i++) {
       const st = steps[i];
       if (!st) continue;
+      const kind = st.step?.case;
+      if (isUserTurnBoundary(st)) terminalStatus = null;
+      else if (kind && kind !== 'systemMessage' && kind !== 'checkpoint' && Number.isInteger(st.status)) {
+        terminalStatus = st.status;
+      }
       if (st.status === 1 || st.status === 2) {
         isRunning = true;
         if (st.step?.case === 'plannerResponse' && !st.step?.value?.response) isThinking = true;
@@ -1531,6 +1584,7 @@
     };
 
     const turnDetails = [];
+    let latestCompleted = null;
     if (callList.length > 0) {
       const callsByStep = new Map();
       const unindexedCalls = [];
@@ -1703,6 +1757,7 @@
           const startTimeSec = firstArrIdx >= 0 ? tsSec(steps[firstArrIdx]?.metadata?.createdAt) : c.createdAtSec || 0;
           const stepObj = firstArrIdx >= 0 ? steps[firstArrIdx] : null;
           const turnInProgress = Boolean(stepObj && (stepObj.status === 1 || stepObj.status === 2));
+          if (completedCallTelemetry.has(c)) latestCompleted = completedCallTelemetry.get(c);
           turnDetails.push({
             turn: i + 1,
             userStepIdx: firstIdx,
@@ -1766,6 +1821,9 @@
             lastNonSysCase !== 'plannerResponse'
           ) {
             turnInProgress = true;
+          }
+          if (!turnInProgress && completedCallTelemetry.has(lastC)) {
+            latestCompleted = completedCallTelemetry.get(lastC);
           }
           turnDetails.push({
             turn: turnDetails.length + 1,
@@ -1843,6 +1901,10 @@
       steps: totalStepsLength,
       totalSteps: totalStepsLength,
       contextUsed,
+      vialContextUsed: telemetryNumber(cwUsage?.estimatedTokensUsed) ??
+        (contextUsed > 0 ? telemetryNumber(contextUsed) : telemetryNumber(latestCw?.estimatedTokensUsed)),
+      vialContextMax: [cwUsage?.maxContextTokens, latestCwMaxTokens, latestModelInfoMaxTokens, known.maxContextTokens]
+        .map(telemetryNumber).find((n) => n > 0) ?? null,
       contextRemaining,
       maxContextTokens,
       contextPct,
@@ -1870,6 +1932,7 @@
       overallThinkPct,
       lastSpeed,
       lastTtft,
+      latestCompleted,
       avgTtft,
       avgSpeed,
       latestValidSpeed,
@@ -1891,6 +1954,7 @@
       isRunning,
       isThinking,
       hasError,
+      stoppedWithError: !isRunning && (terminalStatus === 4 || terminalStatus === 6),
     };
 
     if (Array.isArray(opts.subagents) && opts.subagents.length > 0) {
@@ -1987,6 +2051,12 @@
     return convoData;
   }
 
+  function quotaRemainingPct(fraction, pct) {
+    const remaining = fraction === undefined ? telemetryNumber(pct) : telemetryNumber(fraction);
+    const remainingPct = fraction === undefined || remaining === null ? remaining : remaining * 100;
+    return remainingPct !== null && remainingPct <= 100 ? remainingPct : null;
+  }
+
   function normalizeQuotaData(quotaRes, userStatusOrState, storeCredits, langOrZh) {
     const lang = langOrZh === undefined ? 'zh-CN' : resolveLang(langOrZh);
     const userStatus = userStatusOrState?.userStatus ? userStatusOrState.userStatus : userStatusOrState;
@@ -2002,10 +2072,8 @@
           disabled: Boolean(b.disabled),
           remainingPct:
             b.remaining?.case === 'remainingFraction'
-              ? Math.max(0, Math.min(100, Number(b.remaining.value || 0) * 100))
-              : typeof b.remainingPct === 'number'
-              ? b.remainingPct
-              : null,
+              ? quotaRemainingPct(b.remaining.value, null)
+              : quotaRemainingPct(undefined, b.remainingPct),
           resetSeconds,
           resetIn: resetSeconds > 0 ? fmtResetTime(resetSeconds, lang) : '',
           desc: String(b.description || ''),
@@ -2019,7 +2087,7 @@
         ? Math.min(...enabledPcts)
         : anyPcts.length
         ? Math.min(...anyPcts)
-        : 0;
+        : null;
       return {
         name,
         groupName: name,
@@ -2036,10 +2104,7 @@
       modelIdStr: String(m.modelId || ''),
       modelNum: Number(m.modelOrAlias?.choice?.value || 0),
       disabled: Boolean(m.disabled),
-      remainingPct:
-        m.quotaInfo && typeof m.quotaInfo.remainingFraction === 'number'
-          ? Math.max(0, Math.min(100, Number(m.quotaInfo.remainingFraction) * 100))
-          : null,
+      remainingPct: quotaRemainingPct(m.quotaInfo?.remainingFraction, null),
       resetSeconds: Math.floor(tsSec(m.quotaInfo?.resetTime)),
     }));
 
@@ -2099,6 +2164,106 @@
         monthlyPromptCredits: Number(planInfo.monthlyPromptCredits || 0),
         monthlyFlowCredits: Number(planInfo.monthlyFlowCredits || 0),
       },
+    };
+  }
+
+  function quotaForecastKey(group, bucket, resetMs) {
+    const scope = [group.groupName || group.name || '', bucket.window || '', bucket.id || bucket.name || ''];
+    if (resetMs !== undefined) scope.push(resetMs);
+    return JSON.stringify(scope);
+  }
+
+  function pruneQuotaHistory(history, nowMs) {
+    const current = [...history].filter(([, sample]) => sample.resetMs > nowMs);
+    current.sort((a, b) => b[1].latest.atMs - a[1].latest.atMs);
+    return new Map(current.slice(0, 24));
+  }
+
+  function serializeQuotaHistory(history, nowMs = Date.now()) {
+    return JSON.stringify([...pruneQuotaHistory(history, nowMs)]);
+  }
+
+  function deserializeQuotaHistory(raw, nowMs = Date.now()) {
+    const history = new Map();
+    let rows;
+    try {
+      rows = JSON.parse(raw);
+    } catch {
+      return history;
+    }
+    if (!Array.isArray(rows)) return history;
+    for (const row of rows) {
+      if (!Array.isArray(row) || row.length !== 2 || typeof row[0] !== 'string') continue;
+      const [key, sample] = row;
+      const { resetMs, anchor, latest } = sample || {};
+      if (!Number.isSafeInteger(resetMs) || resetMs <= nowMs) continue;
+      if (![anchor, latest].every((point) => point && Number.isSafeInteger(point.atMs) &&
+        point.atMs > 0 && point.atMs <= nowMs && Number.isFinite(point.pct) && point.pct >= 0 && point.pct <= 100)) continue;
+      if (anchor.atMs > latest.atMs || anchor.pct < latest.pct ||
+        (anchor.atMs === latest.atMs) !== (anchor.pct === latest.pct)) continue;
+      let scope;
+      try {
+        scope = JSON.parse(key);
+      } catch {
+        continue;
+      }
+      if (!Array.isArray(scope) || scope.length !== 4 || scope[3] !== resetMs ||
+        !scope.slice(0, 3).every((part) => typeof part === 'string') || JSON.stringify(scope) !== key) continue;
+      history.set(key, { resetMs, anchor: { atMs: anchor.atMs, pct: anchor.pct }, latest: { atMs: latest.atMs, pct: latest.pct } });
+    }
+    return pruneQuotaHistory(history, nowMs);
+  }
+
+  // Average the full decline from the first observation in a reset period.
+  function computeQuotaForecasts(quotaData, history = new Map(), nowMs = Date.now()) {
+    const nextHistory = pruneQuotaHistory(history, nowMs);
+    const forecasts = new Map();
+    for (const group of quotaData?.groups || []) {
+      for (const bucket of group.buckets || []) {
+        if (bucket.disabled) continue;
+        const key = quotaForecastKey(group, bucket);
+        forecasts.set(key, { status: 'sampling' });
+        const resetMs = bucket.resetSeconds * 1000;
+        const pct = bucket.remainingPct;
+        if (!(Number.isSafeInteger(resetMs) && resetMs > nowMs && Number.isFinite(pct) && pct >= 0 && pct <= 100)) continue;
+        const sampleKey = quotaForecastKey(group, bucket, resetMs);
+        const old = nextHistory.get(sampleKey);
+        let sample = old;
+        if (!old) {
+          const anchor = { atMs: nowMs, pct };
+          sample = { resetMs, anchor, latest: anchor };
+        } else if (nowMs > old.latest.atMs && pct < old.latest.pct) {
+          sample = { ...old, latest: { atMs: nowMs, pct } };
+        }
+        nextHistory.set(sampleKey, sample);
+        const duration = sample.latest.atMs - sample.anchor.atMs;
+        const drop = sample.anchor.pct - sample.latest.pct;
+        if (sample.latest.pct !== pct || sample.latest.atMs > nowMs || duration < 30_000 ||
+          drop < 0.1 - Number.EPSILON * 100) continue;
+        const timeToEmptyMs = duration * pct / drop;
+        forecasts.set(key, { status: timeToEmptyMs < resetMs - nowMs ? 'depletes' : 'enough', timeToEmptyMs });
+      }
+    }
+    return { history: pruneQuotaHistory(nextHistory, nowMs), forecasts };
+  }
+
+  function computeContextVial(activeInfo) {
+    const info = activeInfo || {};
+    const { vialContextUsed = info.contextUsed, vialContextMax = info.hasActiveLimits !== false ? info.maxContextTokens : null } = info;
+    const measuredUsed = telemetryNumber(vialContextUsed);
+    const measuredMax = telemetryNumber(vialContextMax);
+    const nominal = !(measuredMax > 0);
+    const capacityTokens = nominal ? 512000 : measuredMax;
+    const usedTokens = measuredUsed ?? 0;
+    const usedPct = Math.min(100, (usedTokens / capacityTokens) * 100);
+    return {
+      hasUsage: measuredUsed !== null,
+      usedTokens,
+      capacityTokens,
+      usedPct,
+      tone: usedPct < 60 ? 'blue' : usedPct > 85 ? 'red' : 'amber',
+      ticks: [25, 50, 75].map((pct) => ({ pct, tokens: capacityTokens * pct / 100 })),
+      nominal,
     };
   }
 
@@ -2407,6 +2572,11 @@
     analyzeActiveConversation,
     attachSubagentSummaries,
     normalizeQuotaData,
+    quotaForecastKey,
+    serializeQuotaHistory,
+    deserializeQuotaHistory,
+    computeQuotaForecasts,
+    computeContextVial,
     getActiveQuotaInfo,
     computeRingTelemetry,
     evaluateCostGuard,

@@ -71,6 +71,8 @@
   const STORAGE_SETTINGS_KEY = 'agClaudeStyle.settings.v1';
   const STORAGE_FILE_CFG_KEY = 'agClaudeStyle.lastFileConfig.v1';
   const STORAGE_USAGE_CACHE_KEY = 'agClaudeStyle.trajRollup.v1';
+  const STORAGE_QUOTA_HISTORY_KEY = 'ag-cs-quota-samples-v1';
+  const STORAGE_CRAB_SIGNBOARD_KEY = 'ag-cs-crab-signboard-v1';
 
   function loadSettings(base) {
     try {
@@ -173,7 +175,16 @@
     return bucket.resetIn || '';
   }
 
+  const systemColorScheme = window.matchMedia?.('(prefers-color-scheme: light)');
+
+  function onSystemColorSchemeChange() {
+    if (!destroyed && cfg.palette === 'auto') applyRootAttrs();
+  }
+
   function isDarkTheme() {
+    const palette = document.documentElement?.getAttribute('data-ag-cs-palette');
+    if (palette === 'crystal' || palette === 'alabaster') return false;
+    if (palette === 'obsidian' || palette === 'warm') return true;
     const b = document.body?.classList;
     const h = document.documentElement?.classList;
     if (b?.contains('theme-light') || b?.contains('light-theme') || b?.contains('light')) return false;
@@ -208,10 +219,20 @@
   function applyRootAttrs() {
     const html = document.documentElement;
     if (!html) return;
-    const palette = cfg.palette === 'claude' ? 'claude' : cfg.palette === 'host' ? 'host' : 'obsidian';
+    cfg.palette = focusCore?.normalizePalette(cfg.palette) ?? 'obsidian';
+    cfg.crabSignboard = focusCore?.normalizeCrabSignboardMode(cfg.crabSignboard) ?? 'auto';
+    if (cfg.focusMode || cfg.mascot !== 'crab' || cfg.crabSignboard === 'off' ||
+        (crabSignboard?.kind === 'star' && cfg.crabSignboard !== 'auto')) {
+      removeCrabSignboard();
+    }
+    const palette = focusCore?.resolvePalette(cfg.palette, systemColorScheme?.matches) ?? cfg.palette;
     const lang = getLang();
     html.setAttribute('data-ag-cs-style', '1');
     html.setAttribute('data-ag-cs-palette', palette);
+    if (cfg.palette === 'auto') html.setAttribute('data-ag-cs-palette-auto', '1');
+    else html.removeAttribute('data-ag-cs-palette-auto');
+    const dark = isDarkTheme();
+    html.setAttribute('data-ag-cs-color-scheme', dark ? 'dark' : 'light');
     html.setAttribute('data-ag-cs-home', cfg.homeLayout === 'classic' ? 'classic' : cfg.homeLayout === 'off' ? 'off' : 'studio');
     html.setAttribute('data-ag-cs-composer', cfg.composerRestyle === false ? 'off' : 'on');
     html.setAttribute('data-ag-cs-logo-ink', cfg.logoInk === 'foreground' ? 'foreground' : 'accent');
@@ -253,7 +274,6 @@
     if (perfBd !== 'page' || effortCore.normalizeEffortStyle(cfg.effortSliderStyle) !== 'liangwufeng') {
       unmountPerfBackdrop();
     }
-    const dark = isDarkTheme();
     const themeKey = `${palette}|${dark ? 'd' : 'l'}`;
     if (themeKey !== lastThemeKey) {
       lastThemeKey = themeKey;
@@ -1425,6 +1445,8 @@
   const knownModelMaxCtx = new Map(); // normalized model base -> maxContextTokens
   const expandedHudGroups = new Set();
   let cachedQuotaData = null;
+  let quotaHistory = new Map();
+  let quotaForecasts = new Map();
   let quotaFetchPromise = null;
   let lastQuotaFetchAt = 0;
   let openPopover = null;
@@ -1597,6 +1619,21 @@
         if (typeof usageCore.normalizeQuotaData === 'function') {
           const st = h.store?.getState?.() || null;
           cachedQuotaData = usageCore.normalizeQuotaData(raw, st, st?.credits || null, getLang());
+          const observedAt = Date.now();
+          let stored = null;
+          try { stored = localStorage.getItem(STORAGE_QUOTA_HISTORY_KEY); } catch {}
+          const history = usageCore.deserializeQuotaHistory(stored, observedAt);
+          for (const [key, sample] of quotaHistory) {
+            const saved = history.get(key);
+            if (!saved || sample.latest.atMs > saved.latest.atMs) history.set(key, sample);
+          }
+          const forecast = usageCore.computeQuotaForecasts(cachedQuotaData, history, observedAt);
+          quotaHistory = forecast.history;
+          quotaForecasts = forecast.forecasts;
+          try {
+            const serialized = usageCore.serializeQuotaHistory(quotaHistory, observedAt);
+            if (serialized !== stored) localStorage.setItem(STORAGE_QUOTA_HISTORY_KEY, serialized);
+          } catch {}
         }
         lastQuotaFetchAt = Date.now();
       } catch {} finally {
@@ -1684,6 +1721,63 @@
     }
   }
 
+  function syncContextVial(pop, card, data, ui) {
+    let vial = pop.querySelector('.ag-cs-ctx-vial');
+    if (!vial) {
+      vial = document.createElement('div');
+      vial.className = 'ag-cs-ctx-vial';
+      vial.setAttribute('role', 'img');
+      for (const name of ['caption', 'glass', 'ticks']) {
+        const part = document.createElement('div');
+        part.className = `ag-cs-ctx-vial-${name}`;
+        part.setAttribute('aria-hidden', 'true');
+        vial.appendChild(part);
+      }
+      vial.querySelector('.ag-cs-ctx-vial-glass').innerHTML = `
+        <div class="ag-cs-ctx-vial-liquid">
+          <svg viewBox="0 0 40 8" preserveAspectRatio="none"><path fill="currentColor" d="M0 3 C6 0 11 0 17 3 S28 6 34 3 S38 2 40 3 V8 H0Z"/></svg>
+        </div>`;
+      pop.appendChild(vial);
+    }
+    const knownMax = getKnownMaxContextForCard(card, data);
+    const reading = usageCore.computeContextVial(
+      knownMax > 0 && !data?.vialContextMax ? { ...data, vialContextMax: knownMax } : data
+    );
+    const capacity = `${reading.nominal ? '≈' : ''}${formatCompactK(reading.capacityTokens).replace(/\.0K$/, 'K')}`;
+    const pct = reading.hasUsage ? `${reading.usedPct.toFixed(1)}%` : '—';
+    const label = `${ui.ctxShort}: ${reading.hasUsage ? pct : ui.contextSampleUnavailable} · ${capacity}`;
+    if (vial._agCsScale !== reading.capacityTokens) {
+      vial._agCsScale = reading.capacityTokens;
+      vial.querySelector('.ag-cs-ctx-vial-ticks').innerHTML = reading.ticks.map(
+        (tick) => `<span style="bottom:${tick.pct}%">${formatCompactK(tick.tokens).replace(/(?:\.0)?K$/, 'k')}</span>`
+      ).join('');
+    }
+    if (vial.getAttribute('aria-label') !== label) {
+      vial.setAttribute('aria-label', label);
+      vial.title = label;
+      vial.querySelector('.ag-cs-ctx-vial-caption').innerHTML = `<small>${capacity}</small><strong>${pct}</strong>`;
+    }
+    const offset = `${100 - reading.usedPct}%`;
+    if (vial._agCsOffset !== offset) {
+      vial._agCsOffset = offset;
+      vial.style.setProperty('--ag-cs-vial-offset', offset);
+    }
+    if (vial.getAttribute('data-tone') !== reading.tone) vial.setAttribute('data-tone', reading.tone);
+  }
+
+  function quotaForecastMarkup(group, bucket, ui) {
+    if (!bucket || bucket.disabled) return '';
+    const estimate = quotaForecasts.get(usageCore.quotaForecastKey(group, bucket));
+    const status = estimate?.status || 'sampling';
+    let label = ui.quotaSampling;
+    if (status === 'enough') label = ui.quotaEnough;
+    if (status === 'depletes') {
+      const minutes = Math.ceil(estimate.timeToEmptyMs / 60000);
+      label = ui.quotaDepletes.replace('{time}', `${Math.floor(minutes / 60)}h ${minutes % 60}m`);
+    }
+    return `<span class="ag-cs-ctx-quota-forecast" data-status="${status}">${escapeHtml(label)}</span>`;
+  }
+
   function renderContextPopoverContent(pop, data, cascadeId) {
     const lang = getLang();
     const ui = uiText(lang);
@@ -1699,6 +1793,10 @@
     const overhead = Number(data?.overheadTokens || 0);
     const draft = Number(draftEst.tokens || 0);
     const modelName = data?.lastModel || getCurrentModelLabel(card) || ui.activeModelFallback || 'Active Model';
+    const measured = data?.latestCompleted;
+    const measuredSpeed = measured?.tokensPerSecond != null ? `${measured.tokensPerSecond.toFixed(1)} tok/s` : '';
+    const measuredTtft = measured?.ttftSeconds != null ? `TTFT ${measured.ttftSeconds.toFixed(2)}s` : '';
+    const measuredHeader = [measured?.modelId, measuredTtft, measuredSpeed].filter(Boolean).join(' · ');
     const remStr = `${formatCompactK(ring.remainingTokens)} / ${formatCompactK(totalW)} (${ring.contextRemainingPct.toFixed(1)}%)`;
     const usedStr = `${formatCompactK(ring.usedTokens)} (${ring.contextUsedPct.toFixed(1)}%)`;
     const isLowCtx = Boolean((data?.calls > 0 || ring.usedTokens > 0) && ring.contextRemainingPct <= 20);
@@ -1789,13 +1887,12 @@
           </div>
           <div class="ag-cs-ctx-kpi">
             <span class="ag-cs-ctx-k">${escapeHtml(ui.kpiCacheHit || 'Cache Hit Rate')}</span>
-            <span class="ag-cs-ctx-v">${(data?.cacheHitPct || 0).toFixed(1)}%</span>
-            <span class="ag-cs-ctx-sub">${escapeHtml(ui.cacheReadShort || 'Read')} ${formatCompactK(data?.lastCacheRead || 0)} · ${escapeHtml(ui.cacheFreshShort || 'Fresh')} ${formatCompactK(data?.lastFreshInput || 0)}</span>
+            <span class="ag-cs-ctx-v">${measured?.cacheHitPct != null ? measured.cacheHitPct.toFixed(1) + '%' : '—'}</span>
           </div>
           <div class="ag-cs-ctx-kpi">
             <span class="ag-cs-ctx-k">${escapeHtml(ui.kpiSpeed || 'Output Speed')}</span>
-            <span class="ag-cs-ctx-v">${(data?.displaySpeed || data?.lastSpeed) ? (data.displaySpeed || data.lastSpeed) + ' tok/s' : '—'}</span>
-            <span class="ag-cs-ctx-sub">${escapeHtml(ui.speedAvgShort || 'Avg')} ${data?.avgSpeed || 0} tok/s · TTFT ${(data?.avgTtft || data?.lastTtft || 0).toFixed(2)}s</span>
+            <span class="ag-cs-ctx-v">${measuredSpeed || '—'}</span>
+            ${measuredTtft ? `<span class="ag-cs-ctx-sub">${measuredTtft}</span>` : ''}
           </div>
           <div class="ag-cs-ctx-kpi">
             <span class="ag-cs-ctx-k">${escapeHtml(ui.kpiSessionTotal || 'Session Total')}</span>
@@ -1954,21 +2051,26 @@
             : `<div class="ag-cs-ctx-quota-list">
                 ${groups
                   .map((g) => {
-                    const qPct = typeof g.effectiveRemainingPct === 'number' ? g.effectiveRemainingPct : 0;
-                    const qCol = qPct <= 10 ? '#dc3c3d' : qPct <= 30 ? '#fbb315' : '#257de0';
+                    const qPct = g.effectiveRemainingPct;
+                    const qCol = qPct == null ? 'var(--muted-foreground)' : qPct <= 10 ? '#dc3c3d' : qPct <= 30 ? '#fbb315' : '#257de0';
                     const isAct = activeQuota && activeQuota.groupName === g.groupName;
-                    const r5h = fmtBucketReset(g.b5h, lang);
-                    const rWeek = fmtBucketReset(g.bWeek, lang);
+                    const enabledBuckets = g.buckets.filter((bucket) => !bucket.disabled);
                     return `
                       <div class="ag-cs-ctx-quota-row${isAct ? ' is-active' : ''}">
                         <div class="ag-cs-ctx-quota-top">
                           <span><strong>${escapeHtml(g.groupName)}</strong>${isAct ? ` <em class="ag-cs-ctx-active-tag">${escapeHtml(ui.activeTag || 'Active')}</em>` : ''}</span>
-                          <span style="color:${qCol};font-weight:600">${escapeHtml(ui.remShort || 'Rem')} ${qPct.toFixed(1)}%</span>
+                          <span style="color:${qCol};font-weight:600">${escapeHtml(ui.remShort || 'Rem')} ${qPct == null ? '—' : qPct.toFixed(1) + '%'}</span>
                         </div>
-                        <div class="ag-cs-ctx-quota-bar"><span style="width:${Math.max(0, Math.min(100, qPct)).toFixed(1)}%;background:${qCol}"></span></div>
-                        <div class="ag-cs-ctx-quota-sub">
-                          <span>${g.b5h && !g.b5h.disabled ? `5h: ${g.b5h.remainingPct.toFixed(1)}% (${escapeHtml(r5h || '—')})` : g.bWeek ? `${escapeHtml(ui.weeklyLabel || 'Weekly')}: ${g.bWeek.remainingPct.toFixed(1)}% (${escapeHtml(rWeek || '—')})` : ''}</span>
-                        </div>
+                        ${qPct == null ? '' : `<div class="ag-cs-ctx-quota-bar"><span style="width:${qPct}%;background:${qCol}"></span></div>`}
+                        ${enabledBuckets.map((bucket) => {
+                          const windowName = bucket.window === 'weekly' ? ui.weeklyLabel : bucket.name || bucket.window;
+                          const remaining = bucket.remainingPct == null ? '—' : bucket.remainingPct.toFixed(1) + '%';
+                          const reset = fmtBucketReset(bucket, lang);
+                          return `<div class="ag-cs-ctx-quota-sub">
+                            <span>${escapeHtml(windowName)} ${remaining}${reset ? ` (${escapeHtml(reset)})` : ''}</span>
+                            ${quotaForecastMarkup(g, bucket, ui)}
+                          </div>`;
+                        }).join('')}
                       </div>
                     `;
                   })
@@ -1982,11 +2084,18 @@
     const tabToolsLabel = typeof ui.tabToolsN === 'function' ? ui.tabToolsN(toolCount) : `Tools (${toolCount})`;
     const prevBodyScrollTop = pop.querySelector('.ag-cs-ctx-body')?.scrollTop || 0;
 
-    pop.innerHTML = `
+    // Re-render the inspector content while leaving the vial attached for level transitions.
+    let content = pop.querySelector('.ag-cs-ctx-content');
+    if (!content) {
+      content = document.createElement('div');
+      content.className = 'ag-cs-ctx-content';
+      pop.appendChild(content);
+    }
+    content.innerHTML = `
       <div class="ag-cs-ctx-top-bar">
         <div class="ag-cs-ctx-title-wrap">
           <span class="ag-cs-ctx-title">${escapeHtml(ui.popoverTitle || 'Context & Token HUD')}</span>
-          <span class="ag-cs-ctx-model-badge">${escapeHtml(modelName)}</span>
+          ${modelName !== measured?.modelId ? `<span class="ag-cs-ctx-model-badge">${escapeHtml(modelName)}</span>` : ''}
           ${statusBadgeHtml}
         </div>
         <div class="ag-cs-ctx-actions">
@@ -1995,6 +2104,7 @@
           <button type="button" class="ag-cs-ctx-act-btn" data-ctx-act="refresh" title="${escapeHtml(ui.refreshBtnTitle || 'Refresh telemetry')}">↻</button>
           <button type="button" class="ag-cs-ctx-act-btn is-close" data-ctx-act="close" title="${escapeHtml(ui.closeBtnTitle || 'Close')}">×</button>
         </div>
+        ${measuredHeader ? `<span class="ag-cs-ctx-measured" title="${escapeHtml(ui.latestCallTitle)} · ${escapeHtml(measuredHeader)}">${escapeHtml(measuredHeader)}</span>` : ''}
       </div>
       <div class="ag-cs-ctx-hero">
         <div class="ag-cs-ctx-hero-line">
@@ -2022,6 +2132,7 @@
         ${tabBodyHtml}
       </div>
     `;
+    syncContextVial(pop, card, data, ui);
     pop._agCsRenderedData = data;
     pop._agCsHadDraft = draft > 0;
     pop._agCsLowCtxAttr = isLowCtx ? lowCtxLevel : '';
@@ -2441,6 +2552,9 @@
   }
 
   // ── Pixel Crab Mascot Player ───────────────────────────────────────────
+  const crabPageMountedAt = Date.now();
+  let crabSignboard = null;
+  let crabSignboardState = focusCore?.readCrabSignboardState();
   let crabState = {
     root: null,
     sprite: null,
@@ -2448,7 +2562,170 @@
     stage: mascotCore.freshStage(Date.now()),
     wasRunning: false,
     anchor: null,
+    activeInfo: null,
   };
+
+  function readCrabSignboardState() {
+    try {
+      const value = localStorage.getItem(STORAGE_CRAB_SIGNBOARD_KEY);
+      if (value) crabSignboardState = focusCore.readCrabSignboardState(JSON.parse(value));
+    } catch {}
+    return crabSignboardState;
+  }
+
+  function saveCrabSignboardState(state) {
+    crabSignboardState = state;
+    try {
+      localStorage.setItem(STORAGE_CRAB_SIGNBOARD_KEY, JSON.stringify(state));
+    } catch {}
+  }
+
+  function removeCrabSignboard() {
+    if (!crabSignboard) return;
+    clearTimeout(crabSignboard.timer);
+    crabSignboard.el.remove();
+    crabSignboard = null;
+  }
+
+  function crabSignboardGuards() {
+    const inputBox = crabState.anchor?.closest('[data-testid="agent-input-box"]');
+    return {
+      mode: cfg.crabSignboard,
+      mascot: cfg.mascot,
+      focusMode: Boolean(cfg.focusMode),
+      isFlightActive: Boolean(meteorState.flight),
+      hasError: Boolean(crabState.activeInfo?.hasError || crabState.activeInfo?.stoppedWithError),
+      hasDecisionCard: Array.from(document.querySelectorAll(DECISION_CARD)).some(
+        (card) => !card.closest('[hidden], [aria-hidden="true"]')
+      ),
+      isRunning: Boolean(crabState.activeInfo?.isRunning || crabState.activeInfo?.isThinking ||
+        inputBox?.querySelector('[data-testid="stop-button"], [data-testid="cancel-button"]')),
+      isVisible: !document.hidden,
+    };
+  }
+
+  function showCrabSignboard(kind, trigger) {
+    removeCrabSignboard();
+    const ui = uiText();
+    const messageKey = 'crabSignboard' + kind[0].toUpperCase() + kind.slice(1);
+    const el = document.createElement('div');
+    el.className = 'ag-cs-crab-signboard';
+    el.setAttribute('data-ag-no-i18n', '');
+    el.setAttribute('data-kind', kind);
+    const message = document.createElement('div');
+    message.setAttribute('role', 'status');
+    message.textContent = ui[messageKey];
+    el.appendChild(message);
+
+    const addButton = (parent, label, className, action, ariaLabel) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = className;
+      button.textContent = label;
+      if (ariaLabel) button.setAttribute('aria-label', ariaLabel);
+      button.addEventListener('click', (event) => {
+        event.stopPropagation();
+        action();
+      });
+      parent.appendChild(button);
+    };
+    if (kind === 'star') {
+      const actions = document.createElement('div');
+      actions.className = 'ag-cs-crab-signboard-actions';
+      el.appendChild(actions);
+      const feed = (openRepo) => {
+        const state = readCrabSignboardState();
+        saveCrabSignboardState({ ...state, starFed: true, lastShownAt: Date.now() });
+        if (openRepo) {
+          try {
+            window.open('https://github.com/junjiemi23-ship-it/agy-claude-style-focus', '_blank', 'noopener,noreferrer');
+          } catch {}
+        }
+        crabState.stage.reaction = { key: 'tickle', mode: 'once', fresh: true };
+        stepCrab();
+        showCrabSignboard('celebration', trigger);
+      };
+      addButton(actions, ui.crabSignboardFeed, 'ag-cs-crab-signboard-feed', () => feed(true));
+      addButton(actions, ui.crabSignboardAlreadyFed, '', () => feed(false));
+    }
+    if (kind !== 'celebration') {
+      addButton(el, '×', 'ag-cs-crab-signboard-close', () => {
+        if (kind === 'star') {
+          saveCrabSignboardState({ ...readCrabSignboardState(), starDismissed: true });
+        }
+        removeCrabSignboard();
+      }, ui.crabSignboardClose);
+    }
+    for (const name of ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click']) {
+      el.addEventListener(name, (event) => event.stopPropagation());
+    }
+
+    const sign = { el, kind, trigger, timer: null };
+    crabSignboard = sign;
+    crabState.anchor.appendChild(el);
+    let remaining = kind === 'star' ? 8500 : kind === 'celebration' ? 3500 : 4800;
+    let deadline = 0;
+    const paused = new Set();
+    const resume = () => {
+      if (paused.size || el.hasAttribute('data-fading')) return;
+      deadline = Date.now() + remaining;
+      sign.timer = setTimeout(() => {
+        el.setAttribute('data-fading', '');
+        sign.timer = setTimeout(removeCrabSignboard, motionReduced() ? 0 : 160);
+      }, remaining);
+    };
+    const pause = (reason) => {
+      if (el.hasAttribute('data-fading')) return;
+      if (!paused.size) {
+        clearTimeout(sign.timer);
+        remaining = Math.max(0, deadline - Date.now());
+      }
+      paused.add(reason);
+    };
+    const unpause = (reason) => {
+      if (paused.delete(reason)) resume();
+    };
+    if (kind !== 'celebration') {
+      el.addEventListener('pointerenter', () => pause('hover'));
+      el.addEventListener('pointerleave', () => unpause('hover'));
+      el.addEventListener('focusin', () => pause('focus'));
+      el.addEventListener('focusout', (event) => {
+        if (!event.relatedTarget || !el.contains(event.relatedTarget)) unpause('focus');
+      });
+      if (el.matches(':hover')) {
+        deadline = Date.now() + remaining;
+        pause('hover');
+      }
+    }
+    resume();
+  }
+
+  function maybeShowCrabSignboard(trigger) {
+    if (!crabState.anchor?.isConnected || crabSignboard || cfg.crabSignboard === 'off') return;
+    const now = Date.now();
+    const state = readCrabSignboardState();
+    const kind = focusCore.chooseCrabSignboard({
+      ...crabSignboardGuards(),
+      now,
+      hour: new Date(now).getHours(),
+      lastTypingAt: Math.max(crabPageMountedAt, meteorState.lastTypingAt, trigger === 'idle' ? crabState.stage.quietSince : 0),
+      lastBubbleAt: state.lastShownAt,
+      lastCareAt: state.lastShownAt,
+      mountedAt: crabPageMountedAt,
+      trigger,
+      state,
+      rand: Math.random,
+    });
+    if (!kind) return;
+    saveCrabSignboardState({
+      ...state,
+      starShownCount: state.starShownCount + Number(kind === 'star'),
+      lastShownAt: now,
+    });
+    showCrabSignboard(kind, trigger);
+    if (kind === 'star') crabState.stage.reaction = { key: 'idle-wave', mode: 'once', fresh: true };
+    stepCrab();
+  }
 
   function playCrabAnimation(strip, key, mode) {
     if (crabState.stage.animation) {
@@ -2623,6 +2900,7 @@
         crabState.stage.clicks = [];
         crabState.stage.reaction = { key: 'tickle', mode: 'once', fresh: true };
         stepCrab();
+        maybeShowCrabSignboard('tickle');
         return;
       }
       const box = hit.getBoundingClientRect();
@@ -2649,6 +2927,9 @@
     toast.setAttribute('data-ag-no-i18n', '');
     toast.textContent = text;
     anchor.appendChild(toast);
+    if (cfg.mascot === 'crab' && cfg.crabSignboard !== 'off') {
+      saveCrabSignboardState({ ...readCrabSignboardState(), lastShownAt: Date.now() });
+    }
     meteorState.toastTimer = setTimeout(() => {
       meteorState.toastTimer = null;
       if (toast.parentElement) toast.remove();
@@ -2737,6 +3018,7 @@
     if (destroyed || !focusCore || cfg.mascot !== 'crab' || cfg.meteorRide === 'off') return false;
     if (!crabState.root || !crabState.anchor) return false;
     if (motionReduced()) return false;
+    removeCrabSignboard();
     stopMeteorRide();
     const rect = typeof crabState.anchor.getBoundingClientRect === 'function'
       ? crabState.anchor.getBoundingClientRect()
@@ -2771,6 +3053,7 @@
   }
 
   function unmountCrab() {
+    removeCrabSignboard();
     stopMeteorRide();
     if (meteorState.toastTimer) {
       clearTimeout(meteorState.toastTimer);
@@ -2784,6 +3067,7 @@
     crabState.sprite = null;
     crabState.strip = null;
     crabState.anchor = null;
+    crabState.activeInfo = null;
     crabState.stage = mascotCore.freshStage(Date.now());
   }
 
@@ -2801,6 +3085,7 @@
       needsStep = true;
     }
     if (crabState.root.parentElement !== activeCard) {
+      removeCrabSignboard();
       if (crabState.anchor) crabState.anchor.removeAttribute('data-ag-cs-crab-anchor');
       activeCard.setAttribute('data-ag-cs-crab-anchor', 'composer');
       activeCard.appendChild(crabState.root);
@@ -2808,6 +3093,11 @@
       needsStep = true;
     }
     const now = Date.now();
+    crabState.activeInfo = activeInfo;
+    if (crabSignboard) {
+      const { hasError, hasDecisionCard } = crabSignboardGuards();
+      if (hasError || hasDecisionCard) removeCrabSignboard();
+    }
     const isRunning = Boolean(activeInfo?.isRunning);
     if (crabState.wasRunning && !isRunning) {
       mascotCore.takeMoment(crabState.stage, activeInfo?.hasError ? 'error' : 'attention', now);
@@ -2823,6 +3113,377 @@
   }
 
   // ── Per-Turn Token Badges (.ag-cs-turn-bar) & Surround HUD Bars ────────
+  const CONVERSATION_VIEW = '[data-testid="conversation-view"]';
+  const CONVERSATION_VIEWPORT = '[data-testid="autoscroll-viewport"]';
+  const USER_MESSAGE_STEP = '[data-testid="user-input-step"]';
+  const USER_MESSAGE_CONTENT = '[data-testid="user-message-content"]';
+  const SUBAGENT_CONVERSATION = '[data-testid="subagent-tab-conversation"]';
+  const LONG_CODE_MIN_LINES = 48;
+  const HISTORY_PULSE_ATTR = 'data-ag-cs-history-highlight';
+  const HISTORY_PULSE_MS = 600;
+  const CODE_FOLD_ATTR = 'data-ag-cs-code-folded';
+  const codeFolds = new Map();
+  let foldView = null;
+  let foldCascadeId = '';
+  let historyAnchor = null;
+  let historyHighlight = null;
+  let historyPulseTimer = null;
+  let historyScrollCleanup = null;
+  let historyRail = null;
+
+  function getMainConversation(target) {
+    const nearbyView = target?.closest?.(CONVERSATION_VIEW);
+    if (nearbyView && !target.closest(SUBAGENT_CONVERSATION)) return nearbyView;
+    return document.querySelector(CONVERSATION_VIEW);
+  }
+
+  function getUserMessages(view) {
+    return Array.from(view.querySelectorAll(USER_MESSAGE_STEP)).filter((step) => !step.closest(SUBAGENT_CONVERSATION));
+  }
+
+  function getVisibleUserMessages(view, viewport) {
+    return getUserMessages(view).filter((step) => viewport.contains(step) && step.getClientRects().length);
+  }
+
+  function resetHistoryAnchor() {
+    historyAnchor = null;
+  }
+
+  function clearHistoryPulse() {
+    historyScrollCleanup?.();
+    historyScrollCleanup = null;
+    if (historyPulseTimer !== null) clearTimeout(historyPulseTimer);
+    historyPulseTimer = null;
+    historyHighlight?.removeAttribute(HISTORY_PULSE_ATTR);
+    historyHighlight = null;
+  }
+
+  function jumpToHistoryMessage(direction, target) {
+    const view = getMainConversation(target);
+    const viewport = view?.querySelector(CONVERSATION_VIEWPORT);
+    if (!viewport) return false;
+    const cascadeId = view.getAttribute('data-cascade-id');
+    const messages = getVisibleUserMessages(view, viewport);
+    const previousIndex = historyAnchor?.view === view && historyAnchor.cascadeId === cascadeId
+      ? messages.indexOf(historyAnchor.step)
+      : -1;
+    const viewportTop = viewport.getBoundingClientRect().top + viewport.clientTop;
+    const offsets = messages.map((step) => step.getBoundingClientRect().top - viewportTop);
+    const atBottom = viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop <= 1;
+    const reference = direction < 0 && atBottom ? viewport.clientHeight + 2 : 0;
+    const index = focusCore.findHistoryMessageIndex(offsets, direction, previousIndex, reference);
+    const step = messages[index];
+    if (!step) return false;
+
+    return scrollToHistoryMessage(view, viewport, step, offsets[index]);
+  }
+
+  function scrollToHistoryMessage(view, viewport, step, offset) {
+    if (!viewport.contains(step)) return false;
+    const maxScroll = Math.max(0, viewport.scrollHeight - viewport.clientHeight);
+    const top = Math.min(maxScroll, Math.max(0, viewport.scrollTop + offset));
+    const instant = motionReduced() || Math.abs(viewport.scrollTop - top) <= 1;
+    historyAnchor = { view, cascadeId: view.getAttribute('data-cascade-id'), step };
+    clearHistoryPulse();
+    const pulse = () => {
+      clearHistoryPulse();
+      if (!step.isConnected || cfg.historyNavigation === false) return;
+      historyHighlight = step.querySelector('[data-testid="user-message-bubble"], .agy-user-bubble, ' + USER_MESSAGE_CONTENT) || step;
+      historyHighlight.setAttribute(HISTORY_PULSE_ATTR, '');
+      historyPulseTimer = setTimeout(clearHistoryPulse, HISTORY_PULSE_MS);
+    };
+    if (!instant) {
+      viewport.addEventListener('scrollend', pulse, { once: true });
+      historyScrollCleanup = () => viewport.removeEventListener('scrollend', pulse);
+      historyPulseTimer = setTimeout(pulse, 700);
+    }
+    viewport.scrollTo({ top, behavior: instant ? 'instant' : 'smooth' });
+    if (instant) pulse();
+    return true;
+  }
+
+  function queueHistoryCurrent(state) {
+    if (state.frame) return;
+    state.frame = requestAnimationFrame(() => {
+      state.frame = 0;
+      const { viewport, steps } = state;
+      const top = viewport.getBoundingClientRect().top + viewport.clientTop;
+      const atBottom = viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop <= 1;
+      const index = focusCore.findCurrentHistoryIndex(steps.length,
+        (i) => steps[i].getBoundingClientRect().top - top, atBottom);
+      const next = steps[index];
+      if (next === state.current) return;
+      state.ticks.get(state.current)?.removeAttribute('data-active');
+      state.rows.get(state.current)?.removeAttribute('aria-current');
+      state.current = next;
+      state.ticks.get(next)?.setAttribute('data-active', '');
+      state.rows.get(next)?.setAttribute('aria-current', 'location');
+    });
+  }
+
+  function renderHistoryRows(state) {
+    const { filter, list, entries, labels } = state;
+    const matches = focusCore.filterHistoryEntries(entries, filter.value);
+    const fragment = document.createDocumentFragment();
+    state.rows.clear();
+    for (const { step, summary } of matches) {
+      const item = document.createElement('li');
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = summary || labels.historyEmptyPrompt || 'Prompt without text';
+      if (step === state.current) button.setAttribute('aria-current', 'location');
+      button.addEventListener('click', () => {
+        const { viewport } = state;
+        const offset = step.getBoundingClientRect().top - viewport.getBoundingClientRect().top - viewport.clientTop;
+        if (scrollToHistoryMessage(state.view, viewport, step, offset)) closeHistoryDirectory(state, true);
+      });
+      state.rows.set(step, button);
+      item.appendChild(button);
+      fragment.appendChild(item);
+    }
+    if (!matches.length) {
+      const empty = document.createElement('li');
+      empty.className = 'ag-cs-history-empty';
+      empty.textContent = labels.historyNoMatch || 'No matching prompts';
+      fragment.appendChild(empty);
+    }
+    list.replaceChildren(fragment);
+  }
+
+  function syncHistoryDirectory(state, force = false) {
+    const entries = state.steps.map((step) => ({
+      step,
+      ...focusCore.describeHistoryPrompt(step.querySelector(USER_MESSAGE_CONTENT)?.textContent || ''),
+    }));
+    if (force || entries.length !== state.entries.length ||
+        entries.some(({ step, prompt }, index) => step !== state.entries[index].step || prompt !== state.entries[index].prompt)) {
+      state.entries = entries;
+      renderHistoryRows(state);
+    }
+  }
+
+  function openHistoryDirectory(state) {
+    if (!state.panel.hidden) return;
+    syncHistoryDirectory(state, true);
+    state.panel.hidden = false;
+    state.trigger.setAttribute('aria-expanded', 'true');
+  }
+
+  function closeHistoryDirectory(state, returnFocus = false) {
+    if (returnFocus) state.trigger.focus({ preventScroll: true });
+    state.panel.hidden = true;
+    state.trigger.setAttribute('aria-expanded', 'false');
+    state.filter.value = '';
+  }
+
+  function mountHistoryRail(view, viewport, cascadeId) {
+    const root = document.createElement('div');
+    root.className = 'ag-cs-history-rail';
+    root.setAttribute('data-ag-no-i18n', '');
+    const trigger = document.createElement('button');
+    trigger.type = 'button';
+    trigger.className = 'ag-cs-history-ticks';
+    trigger.setAttribute('aria-expanded', 'false');
+    trigger.setAttribute('aria-controls', 'ag-cs-history-directory');
+    const panel = document.createElement('nav');
+    panel.id = 'ag-cs-history-directory';
+    panel.hidden = true;
+    const filter = document.createElement('input');
+    filter.type = 'search';
+    const list = document.createElement('ol');
+    panel.append(filter, list);
+    root.append(trigger, panel);
+    viewport.after(root);
+
+    const state = {
+      root, trigger, panel, filter, list, view, viewport, cascadeId,
+      steps: [], entries: [], ticks: new Map(), rows: new Map(), current: null, frame: 0,
+    };
+    const onScroll = () => queueHistoryCurrent(state);
+    state.onScroll = onScroll;
+    viewport.addEventListener('scroll', onScroll, { passive: true });
+    if (typeof ResizeObserver === 'function') {
+      state.resize = new ResizeObserver(onScroll);
+      state.resize.observe(viewport);
+    }
+    const leave = (event) => {
+      if (root.contains(event.relatedTarget) || panel.contains(document.activeElement)) return;
+      closeHistoryDirectory(state);
+    };
+    trigger.addEventListener('pointerenter', () => openHistoryDirectory(state));
+    trigger.addEventListener('pointerleave', leave);
+    panel.addEventListener('pointerleave', leave);
+    root.addEventListener('focusout', (event) => {
+      if (!root.contains(event.relatedTarget) && !trigger.matches(':hover') && !panel.matches(':hover')) closeHistoryDirectory(state);
+    });
+    trigger.addEventListener('click', (event) => {
+      if (event.detail === 0 && !panel.hidden) closeHistoryDirectory(state);
+      else {
+        openHistoryDirectory(state);
+        filter.focus({ preventScroll: true });
+      }
+    });
+    filter.addEventListener('input', () => renderHistoryRows(state));
+    return state;
+  }
+
+  function removeHistoryRail() {
+    if (!historyRail) return;
+    const { root, viewport, onScroll, resize, frame } = historyRail;
+    viewport.removeEventListener('scroll', onScroll);
+    resize?.disconnect();
+    if (frame) cancelAnimationFrame(frame);
+    root.remove();
+    historyRail = null;
+    resetHistoryAnchor();
+    clearHistoryPulse();
+  }
+
+  function syncHistoryRail() {
+    const view = getMainConversation(document.activeElement);
+    const viewport = view?.querySelector(CONVERSATION_VIEWPORT);
+    if (cfg.historyNavigation === false || !focusCore || !viewport?.parentElement) {
+      removeHistoryRail();
+      return;
+    }
+    const steps = getVisibleUserMessages(view, viewport);
+    const cascadeId = view.getAttribute('data-cascade-id');
+    if (historyRail && (historyRail.viewport !== viewport || historyRail.cascadeId !== cascadeId ||
+        historyRail.root.parentElement !== viewport.parentElement || !historyRail.root.isConnected || !steps.length)) {
+      removeHistoryRail();
+    }
+    if (!steps.length) return;
+    const state = historyRail ||= mountHistoryRail(view, viewport, cascadeId);
+    const lang = getLang();
+    const languageChanged = state.lang !== lang;
+    if (languageChanged) {
+      state.lang = lang;
+      state.labels = uiText(lang);
+      const name = state.labels.historyDirectory || 'Prompt history';
+      const search = state.labels.historyFilter || 'Filter prompts';
+      state.trigger.setAttribute('aria-label', name);
+      state.panel.setAttribute('aria-label', name);
+      state.filter.setAttribute('aria-label', search);
+      state.filter.placeholder = search;
+    }
+    if (steps.length !== state.steps.length || steps.some((step, index) => step !== state.steps[index])) {
+      const fragment = document.createDocumentFragment();
+      state.steps = steps;
+      state.ticks.clear();
+      for (const step of steps) {
+        const tick = document.createElement('span');
+        tick.setAttribute('aria-hidden', 'true');
+        if (step === state.current) tick.setAttribute('data-active', '');
+        state.ticks.set(step, tick);
+        fragment.appendChild(tick);
+      }
+      state.trigger.replaceChildren(fragment);
+    }
+    if (!state.panel.hidden) syncHistoryDirectory(state, languageChanged);
+    queueHistoryCurrent(state);
+  }
+
+  function getCodeFoldParts(pre) {
+    const nativeCode = pre.querySelector('.code-block');
+    const rows = nativeCode?.firstElementChild;
+    if (rows?.firstElementChild?.classList.contains('code-line')) {
+      const toolbar = nativeCode.parentElement?.previousElementSibling?.lastElementChild;
+      return { lines: rows.childElementCount, clip: rows, toolbar, mode: 'rows' };
+    }
+    const code = pre.querySelector('code');
+    return code ? { lines: focusCore.countCodeLines(code.textContent), clip: pre, mode: 'lines' } : null;
+  }
+
+  function syncCodeFoldLabel(fold, ui) {
+    const template = fold.folded ? ui.unfoldCode || 'Expand ({n} lines)' : ui.foldCode || 'Collapse ({n} lines)';
+    const text = template.replace('{n}', fold.lines);
+    if (fold.button.textContent !== text) fold.button.textContent = text;
+  }
+
+  function toggleCodeFold(fold) {
+    const viewport = fold.pre.closest(CONVERSATION_VIEWPORT);
+    const collapsing = !fold.folded;
+    const scrollTop = viewport?.scrollTop;
+    const before = collapsing && viewport ? fold.clip.getBoundingClientRect() : null;
+    const viewportOffset = before ? viewport.getBoundingClientRect().top + viewport.clientTop - before.top : 0;
+    fold.folded = collapsing;
+    if (collapsing) fold.clip.setAttribute(CODE_FOLD_ATTR, fold.mode);
+    else fold.clip.removeAttribute(CODE_FOLD_ATTR);
+    if (before) {
+      const top = focusCore.getCollapsedScrollTop(scrollTop, viewportOffset, before.height, fold.clip.getBoundingClientRect().height);
+      viewport.scrollTo({ top, behavior: 'instant' });
+    }
+    fold.button.setAttribute('aria-expanded', String(!collapsing));
+    syncCodeFoldLabel(fold, uiText());
+  }
+
+  function removeCodeFold(pre, fold) {
+    fold.clip.removeAttribute(CODE_FOLD_ATTR);
+    (fold.fallbackToolbar || fold.button).remove();
+    codeFolds.delete(pre);
+  }
+
+  function syncLongCodeFolds() {
+    const view = getMainConversation(document.activeElement);
+    const cascadeId = view?.getAttribute('data-cascade-id');
+    if (view !== foldView || cascadeId !== foldCascadeId) {
+      for (const [pre, fold] of codeFolds) removeCodeFold(pre, fold);
+      foldView = view;
+      foldCascadeId = cascadeId;
+      resetHistoryAnchor();
+      clearHistoryPulse();
+    }
+    if (!view || !focusCore) return;
+
+    const candidates = new Set(Array.from(view.querySelectorAll('[data-testid="planner-response-text"] pre'))
+      .filter((pre) => !pre.closest(SUBAGENT_CONVERSATION)));
+    for (const [pre, fold] of codeFolds) {
+      if (!candidates.has(pre)) removeCodeFold(pre, fold);
+    }
+    if (!candidates.size) return;
+    const lastUserMessage = getUserMessages(view).at(-1);
+    const conversationId = normalizeCascadeId(cascadeId);
+    const ui = uiText();
+    let running;
+    for (const pre of candidates) {
+      const inLatestTurn = !lastUserMessage || Boolean(lastUserMessage.compareDocumentPosition(pre) & Node.DOCUMENT_POSITION_FOLLOWING);
+      if (inLatestTurn && running === undefined) {
+        running = getDomConvoSignal(conversationId).domRunning || Boolean(activeTrajCache.get(conversationId)?.data?.isRunning);
+      }
+      const parts = inLatestTurn && running ? null : getCodeFoldParts(pre);
+      const lines = parts?.lines || 0;
+      let fold = codeFolds.get(pre);
+      if (fold && (lines < LONG_CODE_MIN_LINES || fold.clip !== parts.clip || !fold.button.isConnected)) {
+        removeCodeFold(pre, fold);
+        fold = null;
+      }
+      if (lines < LONG_CODE_MIN_LINES) continue;
+      if (!fold) {
+        const button = document.createElement('button');
+        button.className = 'ag-cs-code-fold';
+        button.type = 'button';
+        button.setAttribute('aria-expanded', 'true');
+        button.setAttribute('data-ag-no-i18n', '');
+        const { clip, toolbar, mode } = parts;
+        let fallbackToolbar = null;
+        if (toolbar) {
+          toolbar.appendChild(button);
+        } else {
+          fallbackToolbar = document.createElement('div');
+          fallbackToolbar.className = 'ag-cs-code-fold-toolbar';
+          fallbackToolbar.appendChild(button);
+          pre.before(fallbackToolbar);
+        }
+        fold = { pre, clip, button, fallbackToolbar, mode, folded: false, lines };
+        codeFolds.set(pre, fold);
+        const entry = fold;
+        button.addEventListener('click', () => toggleCodeFold(entry));
+      }
+      fold.lines = lines;
+      syncCodeFoldLabel(fold, ui);
+    }
+  }
+
   function clearTurnBadges() {
     document.querySelectorAll('.ag-cs-turn-bar').forEach((n) => n.remove());
   }
@@ -3591,8 +4252,11 @@
 
     const selectedLabel = fiberProps?.selectedModel?.label || getCurrentModelLabel(modelBtn?.closest?.('.surface-composer-card')) || '';
     const resolved = effortCore.resolveClaudeEffortSteps(fiberProps?.modelOptions, selectedLabel, badgeEffort);
+    const modelLocked = Boolean(fiberProps?.lockedReason || modelBtn?.disabled || modelBtn?.getAttribute('aria-disabled') === 'true');
+    const crystalMode = effortCore.crystalEffortMode(selectedLabel, badgeEffort, modelLocked);
 
     const commitSelection = (opt, effortId, effortDisplay, fullLabel, onHostResolved) => {
+      if (modelLocked || modelBtn?.disabled || modelBtn?.getAttribute('aria-disabled') === 'true') return;
       const hasRealModelSetter = Boolean(opt && fiberProps && typeof fiberProps.setSelectedModel === 'function');
       if (hasRealModelSetter) {
         try {
@@ -3645,6 +4309,7 @@
       fiberProps,
       selectedLabel,
       badgeEffort,
+      crystalMode,
       baseName: resolved.baseName,
       steps: resolved.steps,
       selectedIdx: resolved.selectedIdx,
@@ -4008,6 +4673,23 @@
     pop.setAttribute('data-effort-theme', dark ? 'dark' : 'light');
     pop.setAttribute('data-perf-theme', dark ? 'dark' : 'light');
     pop._syncEffortKnob = null;
+
+    if (ctx.crystalMode) {
+      unmountPerfBackdrop();
+      pop.removeAttribute('data-effort-apex');
+      pop.removeAttribute('data-energy');
+      pop.setAttribute('data-effort-crystal', ctx.crystalMode);
+      const value = ctx.crystalMode === 'locked' ? ui.effortHostLocked : ui.effortAutoMode;
+      pop.innerHTML = `
+        <div class="ag-cs-effort-head">
+          <span class="ag-cs-effort-title">${escapeHtml(ui.effortTitle)}</span>
+          <span class="ag-cs-effort-value">${escapeHtml(value)}</span>
+        </div>
+        <div class="ag-cs-effort-crystal-track" aria-hidden="true"></div>
+      `;
+      return;
+    }
+    pop.removeAttribute('data-effort-crystal');
 
     if (styleMode === 'claude') {
       unmountPerfBackdrop();
@@ -4772,10 +5454,57 @@
     }
   }
 
+  const DECISION_CARD = '[data-testid="interaction-takeover-card"], [data-testid="side-question-panel"]';
+  const LONG_RUN_MS = 30000;
+  const COMPLETE_AURA_MS = 4000;
+  let composerAura = null;
+
+  function clearComposerAura() {
+    if (!composerAura) return;
+    clearTimeout(composerAura.timer);
+    composerAura.card.removeAttribute('data-ag-cs-aura');
+    composerAura = null;
+  }
+
+  function syncComposerAura(card, inputBox, cascadeId, data, decision) {
+    if (composerAura?.card !== card || composerAura.cascadeId !== cascadeId) {
+      clearComposerAura();
+      composerAura = { card, cascadeId, startedAt: null, timer: null };
+    }
+    const state = composerAura;
+    state.decision = decision;
+    const now = Date.now();
+    const running = Boolean(data?.isRunning || inputBox?.querySelector('[data-testid="stop-button"], [data-testid="cancel-button"]'));
+    const failed = !running && Boolean(data?.stoppedWithError);
+    if (decision || failed || running) {
+      clearTimeout(state.timer);
+      state.timer = null;
+    }
+    if (running && state.startedAt === null) {
+      const turn = data?.turnDetails?.at(-1);
+      const turnStart = turn?.inProgress ? turn.startTimeSec * 1000 : 0;
+      state.startedAt = turnStart > 0 && turnStart <= now ? turnStart : now;
+    } else if (!running && !decision && data && state.startedAt !== null) {
+      const tookLong = now - state.startedAt >= LONG_RUN_MS;
+      state.startedAt = null;
+      if (tookLong && !failed) {
+        state.timer = setTimeout(() => {
+          if (composerAura !== state) return;
+          state.timer = null;
+          card.removeAttribute('data-ag-cs-aura');
+        }, COMPLETE_AURA_MS);
+      }
+    }
+    const tone = decision ? 'decision' : failed ? 'error' : state.timer !== null ? 'complete' : '';
+    if (tone && card.getAttribute('data-ag-cs-aura') !== tone) card.setAttribute('data-ag-cs-aura', tone);
+    else if (!tone && card.hasAttribute('data-ag-cs-aura')) card.removeAttribute('data-ag-cs-aura');
+  }
+
   function syncCrabClearance(card, inputBox, active) {
     if (!inputBox) return;
     const composerShell = card.closest('#antigravity\\.agentSidePanelInputBox') || card.parentElement;
     let hasLowerClearance = false;
+    let decision = Boolean(inputBox.querySelector(DECISION_CARD));
 
     // 0a. Active running-items-panel directly above composer card inside composerShell
     if (composerShell) {
@@ -4823,7 +5552,7 @@
         const isTakeoverOrSideQ =
           sib.getAttribute?.('data-testid') === 'interaction-takeover-card' ||
           sib.getAttribute?.('data-testid') === 'side-question-panel' ||
-          Boolean(sib.querySelector?.('[data-testid="interaction-takeover-card"], [data-testid="side-question-panel"]'));
+          Boolean(sib.querySelector?.(DECISION_CARD));
         if (!isTakeoverOrSideQ) {
           if (sib.hasAttribute?.('data-ag-cs-takeover')) {
             setCrabClearanceAttr(sib, 'data-ag-cs-takeover', false);
@@ -4832,9 +5561,303 @@
         }
         const shouldClear = active && !hasLowerClearance;
         setCrabClearanceAttr(sib, 'data-ag-cs-takeover', shouldClear);
+        if (!sib.hidden && sib.getAttribute?.('aria-hidden') !== 'true') decision = true;
         if (shouldClear) hasLowerClearance = true;
       }
     }
+    return decision;
+  }
+
+  const FOLLOW_UP_ATTR = 'data-ag-cs-follow-up';
+  const PROMPT_HISTORY_STORAGE_KEY = 'ag-cs-prompt-history-v1';
+  const MAX_PROMPT_HISTORY_ITEMS = 60;
+  const AGENT_RESPONSE = '[data-testid="agent-response"]';
+  let followUp = null;
+  let prefixGhost = null;
+  let dismissedPrefixDraft = '';
+  let isImeComposing = false;
+  const dismissedFollowUps = new WeakSet();
+
+  function readSavedPromptHistory() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(PROMPT_HISTORY_STORAGE_KEY) || '[]');
+      return Array.isArray(raw) ? raw.filter((s) => typeof s === 'string') : [];
+    } catch {
+      return [];
+    }
+  }
+
+  function recordSubmittedPrompt(rawText) {
+    if (!focusCore || typeof focusCore.sanitizeHistoryPromptEntry !== 'function') return;
+    const clean = focusCore.sanitizeHistoryPromptEntry(rawText);
+    if (!clean) return;
+    const list = readSavedPromptHistory().filter((item) => item.trim().toLowerCase() !== clean.toLowerCase());
+    list.push(clean);
+    while (list.length > MAX_PROMPT_HISTORY_ITEMS) list.shift();
+    try {
+      localStorage.setItem(PROMPT_HISTORY_STORAGE_KEY, JSON.stringify(list));
+    } catch {}
+  }
+
+  function collectPrefixHistoryCandidates(card) {
+    const out = readSavedPromptHistory();
+    const view = card?.closest?.(CONVERSATION_VIEW);
+    if (view) {
+      const steps = getUserMessages(view);
+      for (const step of steps) {
+        const contentNode = step.querySelector(USER_MESSAGE_CONTENT) || step;
+        const txt = String(contentNode.textContent || '').trim();
+        if (txt && !/[\r\n]/.test(txt)) out.push(txt);
+      }
+    }
+    return out;
+  }
+
+  function isCaretAtEditorEnd(editor) {
+    if (!editor || document.activeElement !== editor) return false;
+    const sel = document.getSelection?.();
+    if (!sel || !sel.isCollapsed) return false;
+    if (!sel.rangeCount) return true;
+    const cur = sel.getRangeAt(0);
+    if (!editor.contains(cur.endContainer)) return false;
+    try {
+      const tail = document.createRange();
+      tail.selectNodeContents(editor);
+      tail.setStart(cur.endContainer, cur.endOffset);
+      return String(tail.toString() || '').replace(/\u200b/g, '').length === 0;
+    } catch {
+      return false;
+    }
+  }
+
+  function insertTextAtCaretEnd(editor, suffix) {
+    if (!editor || !suffix || !document.execCommand) return false;
+    const sel = document.getSelection?.();
+    editor.focus();
+    if (document.activeElement !== editor) return false;
+    if (sel) {
+      try {
+        const endRange = document.createRange();
+        endRange.selectNodeContents(editor);
+        endRange.collapse(false);
+        sel.removeAllRanges();
+        sel.addRange(endRange);
+      } catch {
+        sel.collapse(editor, editor.childNodes.length);
+      }
+    }
+    return document.execCommand('insertText', false, suffix);
+  }
+
+  function clearPrefixGhost() {
+    if (prefixGhost?.el?.parentElement) prefixGhost.el.remove();
+    prefixGhost = null;
+  }
+
+  function syncPrefixGhost(card, decision) {
+    if (
+      !card ||
+      !focusCore ||
+      typeof focusCore.matchHistoryPrefixGhost !== 'function' ||
+      cfg.followUpSuggestions === false ||
+      decision ||
+      isImeComposing
+    ) {
+      clearPrefixGhost();
+      return;
+    }
+    const editor = card.querySelector('[data-lexical-editor][contenteditable="true"], [contenteditable="true"]');
+    const host = editor?.parentElement;
+    if (
+      !editor ||
+      !host ||
+      document.activeElement !== editor ||
+      editor.getAttribute('aria-expanded') === 'true' ||
+      editor.querySelector('[contenteditable="false"], img')
+    ) {
+      clearPrefixGhost();
+      return;
+    }
+    const rawDraft = String(editor.textContent || '').replace(/\u200b/g, '');
+    if (!rawDraft.trim() || /[\r\n]/.test(rawDraft) || editor.querySelectorAll('p, div').length > 1) {
+      if (!rawDraft.trim()) dismissedPrefixDraft = '';
+      clearPrefixGhost();
+      return;
+    }
+    if (dismissedPrefixDraft && dismissedPrefixDraft !== rawDraft) {
+      dismissedPrefixDraft = '';
+    }
+    if (dismissedPrefixDraft === rawDraft || !isCaretAtEditorEnd(editor)) {
+      clearPrefixGhost();
+      return;
+    }
+    const match = focusCore.matchHistoryPrefixGhost(rawDraft, collectPrefixHistoryCandidates(card));
+    if (!match || !match.suffix) {
+      clearPrefixGhost();
+      return;
+    }
+    let ghostEl = Array.from(host.children || []).find(
+      (n) => n.classList?.contains?.('ag-cs-prefix-ghost') || n.className === 'ag-cs-prefix-ghost'
+    );
+    if (!ghostEl) {
+      ghostEl = document.createElement('span');
+      ghostEl.className = 'ag-cs-prefix-ghost';
+      ghostEl.setAttribute('aria-hidden', 'true');
+      ghostEl.setAttribute('data-ag-no-i18n', '');
+      host.appendChild(ghostEl);
+    }
+    if (ghostEl.textContent !== match.suffix) {
+      ghostEl.textContent = match.suffix;
+    }
+    const measured = measureEditorCaretBox(editor);
+    const hostRect = typeof host.getBoundingClientRect === 'function' ? host.getBoundingClientRect() : null;
+    if (measured && hostRect && hostRect.width > 0) {
+      const x = Math.round(measured.left - hostRect.left - (host.clientLeft || 0) + (host.scrollLeft || 0));
+      const y = Math.round(measured.top - hostRect.top - (host.clientTop || 0) + (host.scrollTop || 0));
+      const h = Math.max(16, Math.round(measured.height || 20));
+      const maxW = Math.max(48, Math.floor(hostRect.width - x - 14));
+      if (maxW < 52) {
+        clearPrefixGhost();
+        return;
+      }
+      ghostEl.style.left = `${x + 1}px`;
+      ghostEl.style.top = `${y}px`;
+      ghostEl.style.lineHeight = `${h}px`;
+      ghostEl.style.maxWidth = `${maxW}px`;
+    }
+    prefixGhost = { card, editor, el: ghostEl, draft: rawDraft, suffix: match.suffix, fullText: match.fullText };
+  }
+
+  function handlePrefixGhostKey(ev) {
+    if (
+      !prefixGhost ||
+      (ev.key !== 'Tab' && ev.key !== 'ArrowRight' && ev.key !== 'Escape') ||
+      ev.defaultPrevented ||
+      ev.repeat ||
+      ev.shiftKey ||
+      ev.altKey ||
+      ev.ctrlKey ||
+      ev.metaKey ||
+      ev.isComposing ||
+      isImeComposing ||
+      ev.keyCode === 229
+    ) {
+      return false;
+    }
+    const { card, editor, el, draft, suffix } = prefixGhost;
+    if (!el.isConnected || document.activeElement !== editor || !editor.contains(ev.target)) return false;
+    const liveDraft = String(editor.textContent || '').replace(/\u200b/g, '');
+    if (liveDraft !== draft || !isCaretAtEditorEnd(editor) || editor.getAttribute('aria-expanded') === 'true') {
+      clearPrefixGhost();
+      return false;
+    }
+    if (ev.key === 'Escape') {
+      dismissedPrefixDraft = liveDraft;
+      clearPrefixGhost();
+      ev.preventDefault();
+      ev.stopImmediatePropagation();
+      return true;
+    }
+    const toInsert = ev.key === 'ArrowRight' ? focusCore.splitNextGhostWord(suffix) : suffix;
+    if (!toInsert || !insertTextAtCaretEnd(editor, toInsert)) return false;
+    ev.preventDefault();
+    ev.stopImmediatePropagation();
+    const decision = composerAura?.card === card && composerAura.decision;
+    if (ev.key === 'ArrowRight') {
+      syncPrefixGhost(card, decision);
+    } else {
+      clearPrefixGhost();
+    }
+    queueSmoothCaret(true, true);
+    return true;
+  }
+
+  function collectFollowUpBlocks(roots) {
+    const blocks = [];
+    const blockText = (block) => {
+      if (block.tagName === 'CODE') return '`' + (block.textContent || '') + '`';
+      if (!block.querySelector('pre, blockquote, code')) return block.textContent || '';
+      return Array.from(block.childNodes, (node) => {
+        if (node.nodeType === 3) return node.textContent;
+        return node.tagName && !/^(?:PRE|BLOCKQUOTE)$/.test(node.tagName) ? blockText(node) : '';
+      }).join('');
+    };
+    const collect = (container) => {
+      for (let index = container.children.length - 1; index >= 0 && blocks.length < 3; index--) {
+        const block = container.children[index];
+        const tag = block.tagName;
+        if (block.hidden || block.getAttribute('aria-hidden') === 'true') continue;
+        if (/^(?:DIV|SECTION|UL|OL)$/.test(tag) && block.children.length) {
+          collect(block);
+        } else if (/^(?:P|LI|H[1-6]|DIV|SECTION)$/.test(tag)) {
+          const text = blockText(block).trim();
+          if (text) blocks.push(tag === 'LI' ? '- ' + text : text);
+        }
+      }
+    };
+    for (let index = roots.length - 1; index >= 0 && blocks.length < 3; index--) collect(roots[index]);
+    return blocks.reverse();
+  }
+
+  function readFollowUp(card, data, decision) {
+    if (!card || cfg.followUpSuggestions === false || decision || data?.isRunning || data?.stoppedWithError) return null;
+    const view = card.closest(CONVERSATION_VIEW);
+    const inputBox = card.closest('[data-testid="agent-input-box"]');
+    if (!view || card.closest(SUBAGENT_CONVERSATION) || view.querySelector(DECISION_CARD) ||
+        inputBox?.querySelector('[data-testid="stop-button"], [data-testid="cancel-button"]')) return null;
+
+    const editor = card.querySelector('[data-lexical-editor][contenteditable="true"]');
+    const placeholder = editor?.parentElement?.querySelector(':scope > p.pointer-events-none');
+    if (!placeholder || editor.getAttribute('aria-expanded') === 'true' ||
+        String(editor.textContent || '').trim() || editor.querySelector('[contenteditable="false"], img')) return null;
+
+    const viewport = view.querySelector(CONVERSATION_VIEWPORT);
+    if (!viewport) return null;
+    const latest = Array.from(viewport.querySelectorAll(USER_MESSAGE_STEP + ', ' + AGENT_RESPONSE))
+      .findLast((node) => node.closest(CONVERSATION_VIEW) === view && !node.closest(SUBAGENT_CONVERSATION));
+    if (!latest?.matches(AGENT_RESPONSE) || dismissedFollowUps.has(latest)) return null;
+    const roots = latest.querySelectorAll('[data-testid="planner-response-text"] > [data-markdown-root]');
+    const text = focusCore.extractFollowUpSuggestion(collectFollowUpBlocks(roots), getLang());
+    return text ? { card, editor, placeholder, response: latest, text } : null;
+  }
+
+  function clearFollowUp() {
+    followUp?.placeholder.removeAttribute(FOLLOW_UP_ATTR);
+    followUp = null;
+  }
+
+  function syncFollowUp(card, data, decision) {
+    const next = readFollowUp(card, data, decision);
+    if (!next || next.placeholder !== followUp?.placeholder) clearFollowUp();
+    if (!next) {
+      syncPrefixGhost(card, decision);
+      return;
+    }
+    clearPrefixGhost();
+    followUp = next;
+    if (next.placeholder.getAttribute(FOLLOW_UP_ATTR) !== next.text) {
+      next.placeholder.setAttribute(FOLLOW_UP_ATTR, next.text);
+    }
+  }
+
+  function handleFollowUpKey(ev) {
+    if (!followUp || (ev.key !== 'Tab' && ev.key !== 'Escape') || ev.defaultPrevented || ev.repeat ||
+        ev.shiftKey || ev.altKey || ev.ctrlKey || ev.metaKey || ev.isComposing || ev.keyCode === 229) return false;
+    const { card, editor, placeholder, response, text } = followUp;
+    if (!placeholder.isConnected || document.activeElement !== editor || !editor.contains(ev.target)) return false;
+    const inputBox = card.closest('[data-testid="agent-input-box"]');
+    const decision = composerAura?.card === card && composerAura.decision;
+    const current = readFollowUp(card, activeTrajCache.get(resolveCascadeId(inputBox))?.data, decision);
+    if (current?.response !== response || current.text !== text) {
+      clearFollowUp();
+      return false;
+    }
+    if (ev.key === 'Tab' && !appendQuickMenuDraft(editor, text, '\n')) return false;
+    dismissedFollowUps.add(response);
+    clearFollowUp();
+    ev.preventDefault();
+    ev.stopImmediatePropagation();
+    return true;
   }
 
   function syncComposers() {
@@ -4851,6 +5874,8 @@
       }
     }
     if (!primaryCard && cards.length > 0) primaryCard = cards[0];
+    if (!primaryCard || cfg.composerRestyle === false) clearComposerAura();
+    if (!primaryCard) clearFollowUp();
 
     let activeInfoForCrab = null;
 
@@ -4858,7 +5883,7 @@
       const inputBox = card.closest('[data-testid="agent-input-box"]');
 
       // 0. Fix Queued-Message, Takeover Q&A Card, Side-Question, and Running-Tasks overlap with Clawd Mascot
-      syncCrabClearance(card, inputBox, cfg.mascot === 'crab' && card === primaryCard);
+      const decision = syncCrabClearance(card, inputBox, cfg.mascot === 'crab' && card === primaryCard);
 
       // 1. Studio placeholder override via attribute + ::before
       const p = card.querySelector('div.relative.w-full p.pointer-events-none');
@@ -4887,6 +5912,7 @@
           else if (/\bmed(?:ium)?\b/.test(txt)) level = 'medium';
           else if (/\blow\b/.test(txt)) level = 'low';
           else if (/\bextra\b/.test(txt)) level = 'extra';
+            else if (effortCore.crystalEffortMode('', txt, false) === 'auto') level = 'auto';
           if (level) {
             if (sub.getAttribute('data-ag-cs-effort') !== level) sub.setAttribute('data-ag-cs-effort', level);
             sub.classList.add('ag-cs-effort-badge');
@@ -4902,25 +5928,26 @@
       const isHomeCard = Boolean(card.closest('.agy-home') && !card.closest('[data-testid="conversation-view"]'));
       const cascadeId = isHomeCard ? '' : resolveCascadeId(inputBox);
       const inConvo = Boolean(cascadeId || card.closest('[data-testid="conversation-view"]'));
-
-      if (!footer || cfg.inlineStats === false || cfg.composerRestyle === false) {
-        card
-          .querySelectorAll('.ag-cs-inline-stats, .ag-cs-context-ring, .ag-cs-sprint-pill, .ag-cs-cost-guard-bar, .ag-cs-hud-top-bar, .ag-cs-hud-bottom-bar, .ag-cs-hud-rim-progress, .ag-cs-hud-footer-chip')
-          .forEach((n) => n.remove());
-        continue;
-      }
-
       const cached = inConvo && cascadeId ? activeTrajCache.get(cascadeId)?.data || null : null;
-      const baseData = cached || createEmptyConvoData(cascadeId, getKnownMaxContextForCard(card, null));
       if (card === primaryCard) activeInfoForCrab = cached;
+      const showAura = card === primaryCard && cfg.composerRestyle !== false;
+      const showFooter = footer && cfg.inlineStats !== false && cfg.composerRestyle !== false;
+      if (showAura) syncComposerAura(card, inputBox, cascadeId, cached, decision);
+      if (card === primaryCard) syncFollowUp(card, cached, decision);
 
-      if (inConvo && cascadeId) {
+      const needsCrabInfo = card === primaryCard && cfg.mascot === 'crab' && cfg.crabSignboard !== 'off';
+      if (inConvo && cascadeId && (showFooter || showAura || needsCrabInfo)) {
         fetchActiveConvo(cascadeId, false, card).then((fresh) => {
           if (!destroyed && fresh && card.isConnected) {
+            if (showAura && composerAura?.card === card && composerAura.cascadeId === cascadeId) {
+              syncComposerAura(card, inputBox, cascadeId, fresh, composerAura.decision);
+              syncFollowUp(card, fresh, composerAura.decision);
+            }
+            if (crabState.anchor === card) syncCrab(card, fresh);
+            if (!showFooter || !footer.isConnected || cfg.inlineStats === false || cfg.composerRestyle === false) return;
             updateFooterWidgets(card, footer, fresh);
             syncSurroundHud(card, footer, fresh);
             if (card === primaryCard) {
-              syncCrab(primaryCard, fresh);
               syncTurnBadges(fresh);
             }
             if (
@@ -4937,6 +5964,13 @@
           }
         });
       }
+      if (!showFooter) {
+        card
+          .querySelectorAll('.ag-cs-inline-stats, .ag-cs-context-ring, .ag-cs-sprint-pill, .ag-cs-cost-guard-bar, .ag-cs-hud-top-bar, .ag-cs-hud-bottom-bar, .ag-cs-hud-rim-progress, .ag-cs-hud-footer-chip')
+          .forEach((n) => n.remove());
+        continue;
+      }
+      const baseData = cached || createEmptyConvoData(cascadeId, getKnownMaxContextForCard(card, null));
       const needQuotaPoll =
         cfg.ringMode === 'dual' ||
         cfg.ringMode === 'quota' ||
@@ -4951,6 +5985,11 @@
               const latest = resolveCardConvoData(card, baseData);
               updateFooterWidgets(card, footer, latest);
               syncSurroundHud(card, footer, latest);
+              if (activeHudTab === 'quotas' && openPopover?.isConnected &&
+                  openPopoverAnchor?.closest('.surface-composer-card') === card) {
+                renderContextPopoverContent(openPopover, latest, cascadeId);
+                positionPopoverAboveAnchor(openPopover, openPopoverAnchor);
+              }
             }
           });
         }
@@ -4974,31 +6013,26 @@
 
     // Bottom-right circular ring displays REMAINING capacity percentage (usageCore.computeRingTelemetry)
     const { ring, draftEst } = getRingTelemetryForCard(card, d);
-
-    const turnsTxt = `${d.calls} ${ui.callsShortUnit || 'calls'} ${d.steps} ${ui.stepsUnit || 'steps'}`;
-    const speedVal = Number(d.displaySpeed || d.lastSpeed || 0);
-    const speedTxt = speedVal > 0 ? ` · ${speedVal} tok/s` : '';
-    const totalTxt =
-      d.totalTokens > 0
-        ? ` · ${usageCore.formatCompactTokens(d.totalTokens)} tok`
-        : d.liveTokens > 0
-        ? ` · ~${usageCore.formatCompactTokens(d.liveTokens)} tok`
-        : draftEst.tokens > 0
-        ? ` · ~${usageCore.formatCompactTokens(draftEst.tokens)} tok`
-        : ' · 0 tok';
-    const cacheTxt = ` · ${Math.round(d.cacheHitPct || 0)}% ${ui.cacheShort || 'Cache'}`;
-    const statsKey = `${turnsTxt}|${speedTxt}|${totalTxt}|${cacheTxt}|${lang}`;
+    const measured = d.latestCompleted;
+    const speedTxt = measured?.tokensPerSecond != null ? `${measured.tokensPerSecond.toFixed(1)} tok/s` : '';
+    const cacheTxt = measured?.cacheHitPct != null ? `${ui.cacheShort} ${measured.cacheHitPct.toFixed(1)}%` : '';
+    const tokenSummary = [
+      measured?.promptTokens != null ? `${ui.inputShort} ${formatCompactK(measured.promptTokens)} tok` : '',
+      measured?.outputTokens != null ? `${ui.outShort} ${formatCompactK(measured.outputTokens)} tok` : '',
+    ].filter(Boolean).join(' · ');
+    const estimate = d.liveTokens > 0 ? d.liveTokens : draftEst.tokens;
+    const statsText = [speedTxt, cacheTxt].filter(Boolean).join(' · ') ||
+      tokenSummary || (d.totalTokens > 0
+        ? `${ui.sessionThroughput} ${formatCompactK(d.totalTokens)} tok`
+        : estimate > 0 ? `~${usageCore.formatCompactTokens(estimate)} tok` : '');
+    const warnCache = d.vialContextUsed >= 80000 && measured?.cacheHitPct != null && measured.cacheHitPct < 40;
+    const statsKey = `${lang}|${statsText}|${warnCache}`;
 
     if (!statsBtn) {
       statsBtn = document.createElement('button');
       statsBtn.type = 'button';
       statsBtn.className = 'ag-cs-inline-stats';
       statsBtn.setAttribute('data-ag-no-i18n', '');
-      for (const cls of ['ag-cs-stat-turns', 'ag-cs-stat-speed', 'ag-cs-stat-total', 'ag-cs-stat-cache']) {
-        const sp = document.createElement('span');
-        sp.className = cls;
-        statsBtn.appendChild(sp);
-      }
       statsBtn.addEventListener('click', (ev) => {
         ev.stopPropagation();
         openContextPopover(statsBtn, resolveCardConvoData(card, d), 'breakdown');
@@ -5008,17 +6042,11 @@
 
     if (statsBtn.getAttribute('data-ag-cs-stats-key') !== statsKey) {
       statsBtn.setAttribute('data-ag-cs-stats-key', statsKey);
-      const turnsEl = statsBtn.querySelector('.ag-cs-stat-turns');
-      const speedEl = statsBtn.querySelector('.ag-cs-stat-speed');
-      const totalEl = statsBtn.querySelector('.ag-cs-stat-total');
-      const cacheEl = statsBtn.querySelector('.ag-cs-stat-cache');
-      if (turnsEl) turnsEl.textContent = turnsTxt;
-      if (speedEl) {
-        speedEl.textContent = speedTxt;
-        speedEl.style.display = speedTxt ? '' : 'none';
-      }
-      if (totalEl) totalEl.textContent = totalTxt;
-      if (cacheEl) cacheEl.textContent = cacheTxt;
+      statsBtn.hidden = !statsText;
+      statsBtn.textContent = statsText;
+      statsBtn.title = warnCache ? ui.lowCacheCompactTitle : ui.popoverTitle;
+      if (warnCache) statsBtn.setAttribute('data-low-cache', '');
+      else statsBtn.removeAttribute('data-low-cache');
     }
 
     const pct = Math.max(0, Math.min(100, ring.pct));
@@ -5276,6 +6304,8 @@
     }
     if (!panel) return;
     const syncCondDims = (root) => {
+      const signboardRow = root.querySelector('[data-ag-cs-row="crabSignboard"]');
+      if (signboardRow) signboardRow.hidden = cfg.mascot !== 'crab';
       const curStyle = effortCore.normalizeEffortStyle(cfg.effortSliderStyle);
       root.querySelectorAll('[data-ag-cs-cond]').forEach((row) => {
         const req = row.getAttribute('data-ag-cs-cond');
@@ -5349,11 +6379,15 @@
       palette: {
         key: 'palette',
         title: ui.setPaletteTitle || 'Color Palette',
-        desc: ui.setPaletteDesc || 'Pick Studio palette or follow host.',
+        desc: ui.setPaletteDesc || 'Choose a palette, or follow the system or Antigravity theme.',
         opts: [
           ['obsidian', ui.optObsidian || 'Obsidian'],
+          ['warm', ui.optPaletteWarm || 'Warm Charcoal'],
+          ['crystal', ui.optPaletteCrystal || 'Crystal'],
+          ['alabaster', ui.optPaletteAlabaster || 'Alabaster'],
+          ['auto', ui.optPaletteAuto || 'Follow System'],
           ['claude', 'Claude'],
-          ['host', ui.optHost || 'Host'],
+          ['host', ui.optHost || 'Follow Antigravity'],
         ],
       },
       logoInk: {
@@ -5436,6 +6470,17 @@
           ['off', ui.offLabel || 'Off'],
         ],
       },
+      crabSignboard: {
+        key: 'crabSignboard',
+        subRow: true,
+        title: ui.setCrabSignboardTitle,
+        desc: ui.setCrabSignboardDesc,
+        opts: [
+          ['auto', ui.optCrabSignboardAuto],
+          ['care', ui.optCrabSignboardCare],
+          ['off', ui.optCrabSignboardOff],
+        ],
+      },
       homeRipple: {
         key: 'homeRipple',
         title: ui.setRippleTitle || 'Home Matrix Ripple',
@@ -5468,6 +6513,33 @@
         key: 'focusMode',
         title: ui.setFocusModeTitle || 'Deep Focus Mode (Alt+Shift+F)',
         desc: ui.setFocusModeDesc || 'Mute home ripple & turn badges; keep Clawd calm and pause auto meteor flights.',
+        opts: [
+          [true, ui.onLabel || 'On'],
+          [false, ui.offLabel || 'Off'],
+        ],
+      },
+      historyNavigation: {
+        key: 'historyNavigation',
+        title: ui.setHistoryNavigationTitle || 'Prompt History (Alt+↑/↓)',
+        desc: ui.setHistoryNavigationDesc || 'Jump using the conversation outline or the shortcut outside a text field.',
+        opts: [
+          [true, ui.onLabel || 'On'],
+          [false, ui.offLabel || 'Off'],
+        ],
+      },
+      followUpSuggestions: {
+        key: 'followUpSuggestions',
+        title: ui.setFollowUpTitle,
+        desc: ui.setFollowUpDesc,
+        opts: [
+          [true, ui.onLabel || 'On'],
+          [false, ui.offLabel || 'Off'],
+        ],
+      },
+      quickContextMenu: {
+        key: 'quickContextMenu',
+        title: ui.setQuickContextMenuTitle || 'Conversation Context Menu',
+        desc: ui.setQuickContextMenuDesc || 'Hold Shift and right-click to open the native menu.',
         opts: [
           [true, ui.onLabel || 'On'],
           [false, ui.offLabel || 'Off'],
@@ -5567,12 +6639,12 @@
       {
         id: 'interaction',
         title: ui.grpInteraction || 'Slider, Caret & Mascot',
-        keys: ['effortSliderStyle', 'effortAccent', 'performanceBackdrop', 'smoothCaret', 'mascot', 'homeRipple'],
+        keys: ['effortSliderStyle', 'effortAccent', 'performanceBackdrop', 'smoothCaret', 'mascot', 'crabSignboard', 'homeRipple', 'quickContextMenu'],
       },
       {
         id: 'focus',
         title: ui.grpFocus || 'Focus Flow & Starlight',
-        keys: ['focusMode', 'sprintMinutes', 'meteorRide', 'costGuard'],
+        keys: ['focusMode', 'historyNavigation', 'followUpSuggestions', 'sprintMinutes', 'meteorRide', 'costGuard'],
       },
       {
         id: 'telemetry',
@@ -5597,8 +6669,8 @@
         const curStyle = effortCore.normalizeEffortStyle(cfg.effortSliderStyle);
         if (curStyle !== r.condStyle) row.setAttribute('data-ag-cs-dim', '1');
       }
-      const inner = mkEl('div', 'py-2 px-3 w-full bg-transparent flex justify-between gap-4 items-center');
-      const textCol = mkEl('div', 'flex-1 flex flex-col gap-0.5');
+      const inner = mkEl('div', 'ag-cs-settings-row py-2 px-3 w-full bg-transparent flex flex-wrap justify-between gap-4 items-center');
+      const textCol = mkEl('div', 'flex-1 min-w-0 flex flex-col gap-0.5');
       const titleLine = mkEl('div', 'ag-cs-settings-title-line');
       const tSpan = mkEl('span', 'text-sm');
       tSpan.setAttribute('data-k', 't');
@@ -5615,9 +6687,10 @@
       textCol.appendChild(titleLine);
       textCol.appendChild(dSpan);
 
-      const ctlWrap = mkEl('div', 'shrink-0');
-      const group = mkEl('div', 'inline-flex items-center rounded-lg border border-border bg-secondary/20 p-0.5 gap-0.5 select-none min-h-8');
+      const ctlWrap = mkEl('div', 'ag-cs-settings-controls');
+      const group = mkEl('div', 'ag-cs-settings-option-group inline-flex flex-wrap justify-end items-center rounded-lg border border-border bg-secondary/20 p-0.5 gap-0.5 select-none min-h-8');
       group.setAttribute('role', 'group');
+      if (r.key === 'palette' || r.key === 'crabSignboard') group.setAttribute('aria-label', r.title);
       const curVal = r.key === 'language' ? lang : cfg[r.key];
       for (const [val, lbl] of r.opts) {
         const b = document.createElement('button');
@@ -5699,6 +6772,7 @@
     }
     sec.appendChild(groupsWrap);
     anchor.parentElement.appendChild(sec);
+    syncCondDims(sec);
   }
 
   // ── Main Synchronization Loop & Global Event Handlers ──────────────────
@@ -5722,9 +6796,11 @@
   function isOwnPluginNode(target) {
     const el = target && target.closest ? target : target?.parentElement;
     if (!el || !el.closest) return false;
+    if (el.closest('.ag-cs-quick-menu')) return true;
+    if (el.closest('.ag-cs-history-rail')) return true;
     return Boolean(
       el.closest(
-        '.ag-cs-home-panel-seat, .ag-cs-ripple-host, .ag-cs-crab, .ag-cs-meteor-stage, .ag-cs-wish-toast, .ag-cs-sprint-pill, .ag-cs-cost-guard-bar, .ag-cs-inline-stats, .ag-cs-context-ring, .ag-cs-ctx-popover, .ag-cs-effort-popover, .ag-cs-perf-backdrop, .ag-cs-smooth-caret, .ag-cs-turn-bar, .ag-cs-hud-top-bar, .ag-cs-hud-bottom-bar, .ag-cs-hud-footer-chip, #' +
+        '.ag-cs-home-panel-seat, .ag-cs-ripple-host, .ag-cs-crab, .ag-cs-meteor-stage, .ag-cs-wish-toast, .ag-cs-crab-signboard, .ag-cs-sprint-pill, .ag-cs-cost-guard-bar, .ag-cs-inline-stats, .ag-cs-context-ring, .ag-cs-ctx-popover, .ag-cs-effort-popover, .ag-cs-perf-backdrop, .ag-cs-smooth-caret, .ag-cs-turn-bar, .ag-cs-code-fold, .ag-cs-code-fold-toolbar, .ag-cs-hud-top-bar, .ag-cs-hud-bottom-bar, .ag-cs-hud-footer-chip, #' +
           SETTINGS_SEC_ID +
           ', #ag-claude-style-css'
       )
@@ -5733,6 +6809,8 @@
 
   function runSync() {
     if (destroyed) return;
+    if (quickMenu && (cfg.quickContextMenu === false || !quickMenu.view.isConnected ||
+        quickMenu.view.getAttribute('data-cascade-id') !== quickMenu.cascadeId)) closeQuickMenu();
     if (openPopover && (!openPopover.isConnected || !openPopoverAnchor || !openPopoverAnchor.isConnected)) {
       closeContextPopover();
     }
@@ -5748,6 +6826,8 @@
       unmountPanelSeat();
     }
     syncRipple();
+    syncLongCodeFolds();
+    syncHistoryRail();
     syncComposers();
     ensureSettingsSection();
   }
@@ -5786,7 +6866,181 @@
     return t.closest('[data-testid="model-selector-trigger"] .ag-cs-effort-badge, [data-testid="model-selector-trigger"] [data-ag-cs-effort]');
   }
 
+  const QUICK_FILE_MARKER = '[data-file-path], [data-file-uri], [data-testid="file-pill"], [data-testid="file-name-pill"], [data-testid="file-path-pill"], [data-testid="code-file-name"], [data-testid="file-reference"], .file-pill';
+  let quickMenu = null;
+
+  function getQuickMenuEditor(view) {
+    return Array.from(view.querySelectorAll('[data-testid="agent-input-box"] .surface-composer-card [contenteditable="true"]'))
+      .find((editor) => editor.closest(CONVERSATION_VIEW) === view && !editor.closest(SUBAGENT_CONVERSATION + ', [hidden], [inert]') &&
+        editor.checkVisibility?.({ visibilityProperty: true }) !== false);
+  }
+
+  function getQuickMenuSelection(ev, viewport, view) {
+    const selection = document.getSelection?.();
+    if (!selection || selection.isCollapsed || !selection.rangeCount) return '';
+    const range = selection.getRangeAt(0);
+    for (const end of [range.startContainer, range.endContainer]) {
+      const element = end.closest ? end : end.parentElement;
+      if (element?.closest(CONVERSATION_VIEWPORT) !== viewport || element.closest(CONVERSATION_VIEW) !== view ||
+          element.isContentEditable || element.closest(SUBAGENT_CONVERSATION)) return '';
+    }
+    if (!range.intersectsNode(ev.target)) return '';
+    if (ev.button === 2 && !Array.from(range.getClientRects()).some(
+      (r) => ev.clientX >= r.left && ev.clientX <= r.right && ev.clientY >= r.top && ev.clientY <= r.bottom
+    )) return '';
+    const text = String(selection);
+    return text.trim() ? text : '';
+  }
+
+  function getQuickMenuPath(ev, viewport) {
+    const marker = ev.target.closest(QUICK_FILE_MARKER);
+    if (marker && viewport.contains(marker)) {
+      for (const key of ['data-file-path', 'data-file-uri', 'data-path']) {
+        const path = focusCore.normalizeContextFilePath(marker.getAttribute(key), true);
+        if (path) return path;
+      }
+      const path = focusCore.normalizeContextFilePath(marker.getAttribute('title')) ||
+        focusCore.normalizeContextFilePath(marker.textContent);
+      if (path) return path;
+    }
+    const link = ev.target.closest('a[href]');
+    if (link && viewport.contains(link)) return focusCore.normalizeContextFilePath(link.getAttribute('href'));
+    const code = ev.target.closest('code');
+    if (code && viewport.contains(code) && !code.closest('pre')) {
+      return focusCore.normalizeContextFilePath(code.textContent);
+    }
+    if (ev.target.closest('button, [role="button"], pre') || ev.button !== 2) return '';
+    const hit = document.caretRangeFromPoint?.(ev.clientX, ev.clientY);
+    const node = hit?.startContainer;
+    return node?.nodeType === 3 && ev.target.contains(node)
+      ? focusCore.findContextFilePath(node.data, hit.startOffset)
+      : '';
+  }
+
+  function appendQuickMenuDraft(editor, text, separator) {
+    const selection = document.getSelection?.();
+    if (!selection || !document.execCommand) return false;
+    editor.focus();
+    if (document.activeElement !== editor) return false;
+    selection.collapse(editor, editor.childNodes.length);
+    const prefix = editor.textContent && !editor.textContent.endsWith(separator) ? separator : '';
+    return document.execCommand('insertText', false, prefix + text);
+  }
+
+  function closeQuickMenu(restoreFocus = false) {
+    if (!quickMenu) return;
+    const { menu, previousFocus } = quickMenu;
+    quickMenu = null;
+    menu.remove();
+    if (restoreFocus && previousFocus?.isConnected) previousFocus.focus({ preventScroll: true });
+  }
+
+  function onDocQuickContextMenu(ev) {
+    closeQuickMenu();
+    if (cfg.quickContextMenu === false || ev.shiftKey || ev.defaultPrevented || !focusCore || !document.body) return;
+    const target = ev.target;
+    const view = target?.closest?.(CONVERSATION_VIEW);
+    const viewport = target?.closest?.(CONVERSATION_VIEWPORT);
+    if (!view || !viewport || !view.contains(viewport) || target.isContentEditable ||
+        target.closest(SUBAGENT_CONVERSATION + ', input, textarea, select, [inert]') ||
+        isOwnPluginNode(target)) return;
+    const editor = getQuickMenuEditor(view);
+    if (!editor) return;
+    const selection = getQuickMenuSelection(ev, viewport, view);
+    const path = selection ? '' : getQuickMenuPath(ev, viewport);
+    if (!selection && !path) return;
+    ev.preventDefault();
+    ev.stopImmediatePropagation();
+
+    const ui = uiText();
+    const menu = document.createElement('div');
+    menu.className = 'ag-cs-quick-menu';
+    menu.setAttribute('role', 'menu');
+    menu.setAttribute('data-ag-no-i18n', '');
+    menu.setAttribute('aria-label', ui.setQuickContextMenuTitle || 'Conversation Context Menu');
+    const status = document.createElement('div');
+    status.setAttribute('role', 'status');
+    const actions = path ? [
+      [ui.quickCopyPath || 'Copy path', async () => {
+        if (!navigator.clipboard?.writeText) return false;
+        await navigator.clipboard.writeText(path);
+        return true;
+      }, true],
+      [ui.quickReferencePath || 'Fill as @reference', () => appendQuickMenuDraft(editor, '@' + path, ' ')],
+    ] : [
+      [ui.quickQuoteSelection || 'Quote and follow up', () => appendQuickMenuDraft(editor, focusCore.quoteContextSelection(selection), '\n\n')],
+      [ui.quickFillCompact || 'Fill /compact to save context', () => appendQuickMenuDraft(editor, '/compact', '\n')],
+    ];
+    const cascadeId = view.getAttribute('data-cascade-id');
+    const previousFocus = document.activeElement;
+    let busy = false;
+    const items = actions.map(([label, run, restoreFocus]) => {
+      const item = document.createElement('button');
+      item.type = 'button';
+      item.tabIndex = -1;
+      item.textContent = label;
+      item.setAttribute('role', 'menuitem');
+      item.addEventListener('click', async (click) => {
+        click.stopPropagation();
+        if (busy || quickMenu?.menu !== menu) return;
+        if (cfg.quickContextMenu === false || !view.isConnected || view.getAttribute('data-cascade-id') !== cascadeId ||
+            getQuickMenuEditor(view) !== editor) {
+          closeQuickMenu();
+          return;
+        }
+        busy = true;
+        let ok;
+        try {
+          ok = await run();
+        } catch {}
+        busy = false;
+        if (quickMenu?.menu !== menu) return;
+        if (ok) closeQuickMenu(restoreFocus);
+        else {
+          status.textContent = restoreFocus
+            ? ui.quickCopyFailed || 'Could not copy path'
+            : ui.quickFillFailed || 'Could not fill the composer';
+          item.focus({ preventScroll: true });
+        }
+      });
+      menu.appendChild(item);
+      return item;
+    });
+    menu.appendChild(status);
+    quickMenu = { menu, items, previousFocus, view, cascadeId };
+    document.body.appendChild(menu);
+    const anchor = target.getBoundingClientRect();
+    const x = ev.clientX || anchor.left;
+    const y = ev.clientY || anchor.bottom;
+    menu.style.left = Math.max(4, Math.min(x, window.innerWidth - menu.offsetWidth - 4)) + 'px';
+    menu.style.top = Math.max(4, Math.min(y, window.innerHeight - menu.offsetHeight - 4)) + 'px';
+    items[0].focus({ preventScroll: true });
+  }
+
+  function handleQuickMenuKey(ev) {
+    if (!quickMenu) return false;
+    const { items } = quickMenu;
+    const index = items.indexOf(document.activeElement);
+    if (ev.key === 'Tab') {
+      closeQuickMenu(true);
+      return false;
+    }
+    if (ev.key !== 'Escape' && !['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(ev.key)) return false;
+    ev.preventDefault();
+    ev.stopPropagation();
+    if (ev.key === 'Escape') closeQuickMenu(true);
+    else {
+      const next = ev.key === 'Home' ? 0 : ev.key === 'End' ? items.length - 1 :
+        (Math.max(0, index) + (ev.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+      items[next].focus({ preventScroll: true });
+    }
+    return true;
+  }
+
   function onDocPointerDown(ev) {
+    if (ev.target?.closest?.('.ag-cs-crab-signboard')) return;
+    if (quickMenu && !quickMenu.menu.contains(ev.target)) closeQuickMenu();
+    resetHistoryAnchor();
     const effortBadge = findClickedEffortBadge(ev);
     if (effortBadge) {
       ev.stopPropagation();
@@ -5854,12 +7108,34 @@
       const bType = String(submitBtn.getAttribute('type') || '');
       const aria = String(submitBtn.getAttribute('aria-label') || '');
       if (bType === 'submit' || /send|submit/i.test(tid) || /send|submit|发送|傳送|送信/i.test(aria)) {
+        const box = submitBtn.closest('[data-testid="agent-input-box"]');
+        const ed = box?.querySelector('[data-lexical-editor][contenteditable="true"], [contenteditable="true"]');
+        if (ed) recordSubmittedPrompt(ed.textContent || '');
+        clearPrefixGhost();
         markUserSubmitted();
       }
     }
   }
 
   function onDocKeyDown(ev) {
+    if (ev.target?.closest?.('.ag-cs-crab-signboard')) return;
+    if (handleQuickMenuKey(ev) || handleFollowUpKey(ev) || handlePrefixGhostKey(ev)) return;
+    if (
+      ev.key === 'Enter' &&
+      !ev.shiftKey &&
+      !ev.ctrlKey &&
+      !ev.altKey &&
+      !ev.metaKey &&
+      !ev.isComposing &&
+      !isImeComposing &&
+      ev.target?.closest?.('[data-testid="agent-input-box"]')
+    ) {
+      const ed = ev.target.closest('[contenteditable="true"]');
+      if (ed && ed.getAttribute('aria-expanded') !== 'true') {
+        recordSubmittedPrompt(ed.textContent || '');
+        clearPrefixGhost();
+      }
+    }
     if (focusCore && typeof focusCore.matchFocusHotkey === 'function') {
       const act = focusCore.matchFocusHotkey(ev);
       if (act === 'toggle-focus') {
@@ -5899,13 +7175,30 @@
         return;
       }
     }
+    const historyDirection = cfg.historyNavigation !== false && focusCore?.matchHistoryHotkey(ev, document.activeElement);
+    if (historyDirection && jumpToHistoryMessage(historyDirection, ev.target)) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      return;
+    }
+    if (!ev.altKey && /^(PageUp|PageDown|Home|End|ArrowUp|ArrowDown)$/.test(ev.key)) resetHistoryAnchor();
     if (ev.key === 'Escape') {
+      if (historyRail && !historyRail.panel.hidden) {
+        const inside = historyRail.root.contains(document.activeElement);
+        closeHistoryDirectory(historyRail, inside);
+        if (inside) {
+          ev.preventDefault();
+          ev.stopPropagation();
+          return;
+        }
+      }
       if (openPopover) closeContextPopover();
       if (openEffortPop) closeEffortPopover();
       return;
     }
     if (ev.target?.closest && ev.target.closest('[data-testid="agent-input-box"]')) {
       meteorState.lastTypingAt = Date.now();
+      if (crabSignboard?.trigger === 'idle') removeCrabSignboard();
     }
     if (
       ev.key === 'Enter' &&
@@ -5998,12 +7291,30 @@
 
   function onDocCaretEvent(ev) {
     const type = ev?.type || '';
+    if (type === 'compositionstart' || type === 'compositionupdate') {
+      isImeComposing = true;
+      clearPrefixGhost();
+    } else if (type === 'compositionend' || type === 'focusout') {
+      isImeComposing = false;
+      if (type === 'focusout') clearPrefixGhost();
+    }
     const isTyping = type === 'input' || type === 'keyup' || type === 'compositionupdate' || type === 'compositionend';
     const immediate = type === 'focusin' || type === 'mouseup' || type === 'transitionend';
     queueSmoothCaret(isTyping, immediate);
+    if (
+      (type === 'input' || type === 'keyup' || type === 'mouseup' || type === 'selectionchange' || type === 'focusin' || type === 'compositionend') &&
+      document.activeElement?.closest?.('[data-testid="agent-input-box"]')
+    ) {
+      const activeCard = document.activeElement.closest('.surface-composer-card');
+      if (activeCard) {
+        const dec = composerAura?.card === activeCard && composerAura.decision;
+        syncPrefixGhost(activeCard, dec);
+      }
+    }
     if (type === 'input') {
       meteorState.lastTypingAt = Date.now();
       if (ev?.target?.closest && ev.target.closest('[data-testid="agent-input-box"]')) {
+        if (crabSignboard?.trigger === 'idle') removeCrabSignboard();
         scheduleSync();
       }
       if (openPopover && openPopover.isConnected) {
@@ -6020,6 +7331,7 @@
 
   function onWindowResize() {
     if (destroyed) return;
+    closeQuickMenu();
     if (openPopover && openPopover.isConnected && openPopoverAnchor && openPopoverAnchor.isConnected) {
       positionPopoverAboveAnchor(openPopover, openPopoverAnchor);
     }
@@ -6071,6 +7383,7 @@
 
   const DOC_LISTENERS = [
     ['pointerdown', onDocPointerDown],
+    ['contextmenu', onDocQuickContextMenu],
     ['mousedown', onDocMouseDown],
     ['click', onDocClick],
     ['keydown', onDocKeyDown],
@@ -6081,6 +7394,9 @@
     ['focusin', onDocCaretEvent],
     ['focusout', onDocCaretEvent],
     ['scroll', onDocCaretEvent],
+    ['wheel', resetHistoryAnchor],
+    ['touchstart', resetHistoryAnchor],
+    ['compositionstart', onDocCaretEvent],
     ['compositionupdate', onDocCaretEvent],
     ['compositionend', onDocCaretEvent],
     ['transitionend', onDocTransitionEnd],
@@ -6092,7 +7408,15 @@
     if (coreTornDown) return;
     coreTornDown = true;
     destroyed = true;
+    closeQuickMenu();
     cancelScheduledSync();
+    removeHistoryRail();
+    clearComposerAura();
+    clearFollowUp();
+    clearPrefixGhost();
+    resetHistoryAnchor();
+    clearHistoryPulse();
+    for (const [pre, fold] of codeFolds) removeCodeFold(pre, fold);
     if (pollTimer !== null) {
       clearInterval(pollTimer);
       pollTimer = null;
@@ -6148,6 +7472,7 @@
         window.removeEventListener('resize', onWindowResize);
       } catch {}
     }
+    systemColorScheme?.removeEventListener?.('change', onSystemColorSchemeChange);
     if (Array.isArray(globalThis.__agCsCleanups)) {
       const idx = globalThis.__agCsCleanups.indexOf(teardownCore);
       if (idx >= 0) globalThis.__agCsCleanups.splice(idx, 1);
@@ -6161,6 +7486,11 @@
   function startLifecycle() {
     if (destroyed || lifecycleStarted || !document.documentElement) return;
     lifecycleStarted = true;
+    if (focusCore) {
+      const state = readCrabSignboardState();
+      const counted = focusCore.countCrabSignboardSession(state, crabPageMountedAt);
+      if (counted !== state) saveCrabSignboardState(counted);
+    }
     observer.observe(document.documentElement, {
       childList: true,
       characterData: true,
@@ -6174,6 +7504,7 @@
     if (typeof window.addEventListener === 'function') {
       window.addEventListener('resize', onWindowResize);
     }
+    systemColorScheme?.addEventListener?.('change', onSystemColorSchemeChange);
 
     pollTimer = setInterval(() => {
       if (destroyed) return;
@@ -6199,6 +7530,7 @@
       ) {
         launchMeteorRide('cruise');
       }
+      if (focusCore) maybeShowCrabSignboard('idle');
     }, Math.max(1000, Number(cfg.pollIntervalMs) || 2500));
 
     ensureHooks(true);
@@ -6299,7 +7631,7 @@
       });
       document
         .querySelectorAll(
-          '.ag-cs-inline-stats, .ag-cs-context-ring, .ag-cs-sprint-pill, .ag-cs-cost-guard-bar, .ag-cs-meteor-stage, .ag-cs-wish-toast, .ag-cs-hud-top-bar, .ag-cs-hud-bottom-bar, .ag-cs-hud-rim-progress, .ag-cs-hud-footer-chip, .ag-cs-perf-backdrop, #' + SETTINGS_SEC_ID
+          '.ag-cs-inline-stats, .ag-cs-context-ring, .ag-cs-sprint-pill, .ag-cs-cost-guard-bar, .ag-cs-meteor-stage, .ag-cs-wish-toast, .ag-cs-crab-signboard, .ag-cs-prefix-ghost, .ag-cs-hud-top-bar, .ag-cs-hud-bottom-bar, .ag-cs-hud-rim-progress, .ag-cs-hud-footer-chip, .ag-cs-perf-backdrop, #' + SETTINGS_SEC_ID
         )
         .forEach((el) => el.remove());
       const html = document.documentElement;
@@ -6307,6 +7639,8 @@
         for (const attr of [
           'data-ag-cs-style',
           'data-ag-cs-palette',
+          'data-ag-cs-palette-auto',
+          'data-ag-cs-color-scheme',
           'data-ag-cs-home',
           'data-ag-cs-composer',
           'data-ag-cs-logo-ink',
