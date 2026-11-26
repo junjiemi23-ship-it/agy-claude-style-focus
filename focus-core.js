@@ -75,22 +75,23 @@
     rand = Math.random,
   }) {
     const signboardMode = normalizeCrabSignboardMode(mode);
-    if (signboardMode === 'off' || mascot !== 'crab' || focusMode || isFlightActive ||
-        hasError || hasDecisionCard || !isVisible) return null;
-
     const tickled = trigger === 'tickle';
-    if (!tickled && (isRunning || now - Math.max(lastTypingAt, mountedAt) < AUTO_IDLE_QUIET_MS)) return null;
+    if (signboardMode === 'off' || mascot !== 'crab' || isFlightActive ||
+        hasError || hasDecisionCard || !isVisible) return null;
+    if (!tickled && (focusMode || isRunning || now - Math.max(lastTypingAt, mountedAt) < AUTO_IDLE_QUIET_MS)) return null;
 
     const { sessions, starFed, starDismissed, starShownCount, lastShownAt } = state;
     if (signboardMode === 'auto' && !starFed && !starDismissed) {
-      if (starShownCount >= 2) return null;
       if (tickled) {
-        if (sessions < 2 || (starShownCount > 0 && now - lastShownAt < 12 * HOUR_MS)) return null;
+        if (starShownCount < 2 && (starShownCount === 0 || now - lastShownAt >= 12 * HOUR_MS)) {
+          return 'star';
+        }
       } else {
+        if (starShownCount >= 2) return null;
         const lastSignAt = Math.max(lastBubbleAt, lastShownAt);
         if (sessions < 3 || (lastSignAt > 0 && now - lastSignAt < 24 * HOUR_MS)) return null;
+        return 'star';
       }
-      return 'star';
     }
 
     if (tickled) {

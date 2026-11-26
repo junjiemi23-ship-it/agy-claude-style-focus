@@ -221,7 +221,7 @@
     if (!html) return;
     cfg.palette = focusCore?.normalizePalette(cfg.palette) ?? 'obsidian';
     cfg.crabSignboard = focusCore?.normalizeCrabSignboardMode(cfg.crabSignboard) ?? 'auto';
-    if (cfg.focusMode || cfg.mascot !== 'crab' || cfg.crabSignboard === 'off' ||
+    if ((cfg.focusMode && crabSignboard?.trigger !== 'tickle') || cfg.mascot !== 'crab' || cfg.crabSignboard === 'off' ||
         (crabSignboard?.kind === 'star' && cfg.crabSignboard !== 'auto')) {
       removeCrabSignboard();
     }
@@ -2902,11 +2902,11 @@
         return;
       }
       const now = Date.now();
-      if (crabState.stage.clicks.length > 0 && now - crabState.stage.clicks[crabState.stage.clicks.length - 1] > 450) {
+      if (crabState.stage.clicks.length > 0 && now - crabState.stage.clicks[crabState.stage.clicks.length - 1] > 500) {
         crabState.stage.clicks = [];
       }
       crabState.stage.clicks.push(now);
-      if (crabState.stage.clicks.length >= 4) {
+      if (crabState.stage.clicks.length >= 2) {
         crabState.stage.clicks = [];
         crabState.stage.reaction = { key: 'tickle', mode: 'once', fresh: true };
         stepCrab();

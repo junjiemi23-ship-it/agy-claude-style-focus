@@ -63,12 +63,12 @@ test('counts the initial mount once and later mounts at least 30 minutes apart',
   assert.equal(first.sessions, 1);
 });
 
-test('Star requests skip the first session and allow at most two displays', () => {
-  assert.equal(choose({ state: { sessions: 1 } }), null);
+test('active double-click shows Star immediately up to two displays and falls back to care during cooldown', () => {
+  assert.equal(choose({ state: { sessions: 1 } }), 'star');
   assert.equal(choose({ state: { sessions: 2 } }), 'star');
-  assert.equal(choose({ state: { starShownCount: 1, lastShownAt: NOW - 12 * HOUR + 1 } }), null);
+  assert.equal(choose({ state: { starShownCount: 1, lastShownAt: NOW - 12 * HOUR + 1 } }), 'almanac');
   assert.equal(choose({ state: { starShownCount: 1, lastShownAt: NOW - 12 * HOUR } }), 'star');
-  assert.equal(choose({ state: { starShownCount: 2 } }), null);
+  assert.equal(choose({ state: { starShownCount: 2 } }), 'almanac');
   assert.equal(choose({ trigger: 'idle', state: { starShownCount: 2 } }), null);
 });
 
@@ -116,9 +116,8 @@ test('care chooses night before water, shares an hourly idle cooldown, and rotat
   assert.equal(choose({ state: { starFed: true }, rand: () => 0.9 }), 'praise');
 });
 
-test('focus, meteor, takeover, error, hidden windows and disabled mascot block all signboards', () => {
+test('meteor, takeover, error, hidden windows and disabled mascot block all signboards; focus mode blocks only idle popups', () => {
   for (const blocker of [
-    { focusMode: true },
     { isFlightActive: true },
     { hasDecisionCard: true },
     { hasError: true },
@@ -128,6 +127,9 @@ test('focus, meteor, takeover, error, hidden windows and disabled mascot block a
     assert.equal(choose(blocker), null);
     assert.equal(choose({ ...blocker, mode: 'care', trigger: 'idle' }), null);
   }
+  assert.equal(choose({ focusMode: true, trigger: 'idle' }), null);
+  assert.equal(choose({ focusMode: true, mode: 'care', trigger: 'idle' }), null);
+  assert.equal(choose({ focusMode: true }), 'star');
   assert.equal(choose({ isRunning: true, trigger: 'idle' }), null);
   assert.equal(choose({ lastTypingAt: NOW - 500, trigger: 'idle' }), null);
   assert.equal(choose({ lastTypingAt: NOW - 500 }), 'star');

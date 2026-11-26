@@ -2052,7 +2052,7 @@ test('Clawd respects composer clearance and signboard controls', async () => {
     const sign = () => card.querySelector('.ag-cs-crab-signboard');
     const tickle = () => {
       const hit = card.querySelector('.ag-cs-crab-hit');
-      for (let i = 0; i < 4; i++) {
+      for (let i = 0; i < 2; i++) {
         const pointer = { button: 0, pointerId: 1, clientX: 10, clientY: 5 };
         hit.emit('pointerdown', pointer);
         hit.emit('pointerup', pointer);
@@ -2078,10 +2078,15 @@ test('Clawd respects composer clearance and signboard controls', async () => {
     assert.match(sign().textContent, /蟹粮真香/);
     assert.deepEqual(opened, []);
     sandbox.window.__agClaudeStyle.refreshConfig({ ...cdp.DEFAULT_CONFIG, focusMode: true });
+    assert.equal(sign()?.getAttribute('data-kind'), 'celebration', 'active tickle signboard survives focusMode refresh');
+    sign().querySelector('.ag-cs-crab-signboard-close')?.emit('click');
+    sandbox.window.__agClaudeStyle.refreshConfig({ ...cdp.DEFAULT_CONFIG, crabSignboard: 'off' });
     assert.equal(sign(), null);
-    assert.notEqual(crabEl()?.getAttribute('data-animation'), 'star-cheer');
+    sandbox.window.__agClaudeStyle.refreshConfig({ ...cdp.DEFAULT_CONFIG, focusMode: true });
     tickle();
-    assert.equal(sign(), null, 'focus mode suppresses the sign');
+    assert.match(sign()?.getAttribute('data-kind') ?? '', /^(fedPraise|almanac|praise)$/, 'active double-click still responds in focus mode');
+    sign().querySelector('.ag-cs-crab-signboard-close').emit('click');
+    assert.equal(sign(), null);
 
     sandbox.window.__agClaudeStyle.refreshConfig(cdp.DEFAULT_CONFIG);
     seedUnfed();
