@@ -4,13 +4,13 @@
 
 # 🦀🌠 AGY Claude Style · Focus & Full-CN Edition
 
-**Google Antigravity（反重力）一体化二创增强套件：4,950+ 词条免拆包满血汉化 · 流星许愿小螃蟹 · 深潜专注番茄钟 · 双环算力守卫**
+**Google Antigravity（反重力）一体化二创增强套件：4,980+ 词条免拆包满血汉化 · 全场景水波纹 · 流星许愿小螃蟹 · 深潜专注与算力守卫**
 
 零修改原版 `app.asar` 安装文件 · 官方自动更新永不掉汉化 · 平时 **0 后台进程常驻** · 一键无痕卸载还原
 
 <p>
-  <a href="https://github.com/junjiemi23-ship-it/agy-claude-style-focus/releases"><img src="https://img.shields.io/badge/Windows_安装包-v2.4.2_一键下载-2563EB?style=for-the-badge&logo=windows" alt="Download Windows Installer" /></a>
-  <a href="#四大二创核心升级"><img src="https://img.shields.io/badge/满血汉化-4955%2B_词条免拆包-10B981?style=for-the-badge" alt="4955+ Chinese Entries" /></a>
+  <a href="https://github.com/junjiemi23-ship-it/agy-claude-style-focus/releases"><img src="https://img.shields.io/badge/Windows_安装包-v2.5.0_一键下载-2563EB?style=for-the-badge&logo=windows" alt="Download Windows Installer" /></a>
+  <a href="#四大二创核心升级"><img src="https://img.shields.io/badge/满血汉化-4980%2B_词条免拆包-10B981?style=for-the-badge" alt="4980+ Chinese Entries" /></a>
   <a href="#小螃蟹星轨互动全图鉴"><img src="https://img.shields.io/badge/星轨彩蛋-流星巡游_%26_点击许愿-F59E0B?style=for-the-badge" alt="Meteor Wish Easter Egg" /></a>
 </p>
 
@@ -18,7 +18,7 @@
   <a href="https://github.com/junjiemi23-ship-it/agy-claude-style-focus/stargazers"><img src="https://img.shields.io/github/stars/junjiemi23-ship-it/agy-claude-style-focus?style=flat-square&logo=github&color=F59E0B" alt="GitHub Stars" /></a>
   <a href="https://github.com/junjiemi23-ship-it/agy-claude-style-focus/releases"><img src="https://img.shields.io/github/downloads/junjiemi23-ship-it/agy-claude-style-focus/total?style=flat-square&logo=windows&label=Release_%E4%B8%8B%E8%BD%BD&color=10B981" alt="GitHub Downloads" /></a>
   <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-4D6BFE?style=flat-square" alt="Platform" />
-  <img src="https://img.shields.io/badge/Antigravity-2.33%2B_%2F_2.34%2B_Ready-63C59A?style=flat-square" alt="Antigravity 2.34 Ready" />
+  <img src="https://img.shields.io/badge/Antigravity-2.34%2B_%2F_2.36%2B_Ready-63C59A?style=flat-square" alt="Antigravity 2.36 Ready" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-8FA4FF?style=flat-square" alt="MIT License" /></a>
 </p>
 
@@ -34,19 +34,20 @@
 
 1. **解决什么问题**：重度使用 Google Antigravity 写代码与跑多智能体任务时，有四个长期痛点——① **传统汉化易失效**：修改 `app.asar` 的硬补丁每次遇到官方静默小版本升级（如 `2.33 → 2.34`）就会被覆盖打回英文，还得重新核对哈希打补丁；② **深度思考缺静默开关**：界面动效平时好看，但赶工调试时缺少一键收起视觉干扰的专注模式；③ **算力余量盲区**：单圆环无法同时盯住「当前上下文」与「账号总配额」，粘贴长日志或单轮工具暴增时容易误烧高价模型额度；④ **桌宠互动单一**：输入框小螃蟹长期只待在原地，缺少惊喜感。
 2. **怎么发现这个问题**：在日常高频使用 Antigravity `2.34.0` 完成复杂工程建模与多 Agent 协作时，亲历了客户端升级后汉化丢失、切换界面开关繁琐以及长上下文突增吃空配额的真实困扰。
-3. **怎么解决的**：`agy-claude-style-focus` v2.4.2 通过 CDP 加载 **4,955+ 精确词条与 501 条动态正则**，并加入可读取实测值的玻璃试管与配额预测、提问目录、长代码折叠、右键快捷操作、深潜专注和 21 套像素动作小螃蟹。
+3. **怎么解决的**：`agy-claude-style-focus` v2.5.0 通过 CDP 加载 **4,980+ 精确词条与 506 条动态正则**（完整适配 `2.36.0`），并加入首页与聊天背景零占卡交互水波纹、五维异常 Token 守门员、玻璃试管与配额预测、提问目录、长代码折叠、右键快捷操作、深潜专注和 21 套像素动作小螃蟹。
 
 ---
 
 <a id="四大二创核心升级"></a>
-## 🔥 核心亮点（v2.4.2）
+## 🔥 核心亮点（v2.5.0）
 
 | 二创王牌模块 | 快捷键 / 触发方式 | 实际体验与解决痛点 |
 | --- | --- | --- |
-| **🀄 1. 免拆包满血反重力汉化（4,955+ 词条）** | 安装即默认生效（支持简/繁/粤/英/日 5 语实时热切） | 额外合入 **3,100+ 精校界面词条与 393 条动态句式规则**（完整覆盖 `2.34+` 状态行、设置、编排器与 `/swarm` 蜂群面板），**不碰 `app.asar`**，客户端自动升级永远不掉中文！ |
-| **🌠 2. 小螃蟹流星御风巡游 & 空中许愿** | `Alt+Shift+M` 或 `Shift+单击小螃蟹`（闲置 ≥45s 亦会偶发） | 流星从输入框侧翼俯冲接起像素小螃蟹 `Clawd`，沿三次平滑抛物星轨横跨输入框滑翔一圈；**半空点中它立即爆出「✦ 许愿成功！灵感满格 ✦」星尘彩蛋**！ |
-| **🧘 3. 深潜专注模式 + 番茄冲刺庆典** | `Alt+Shift+F`（专注）<br/>`Alt+Shift+P`（番茄钟） | 开启专注后一键静默背景波纹与轮次徽章，小螃蟹戴上耳机安静陪伴并**强制禁飞防打扰**；底栏内嵌 `25/45 分钟` 冲刺胶囊，到点召唤**专属金色庆典流星**提醒休息 2 分钟。 |
-| **🛡️ 4. 双同心电量圆环 + Token 成本守门员** | 默认启用 `dual` 双环<br/>`Alt+Shift+T` 瞬开面板 | 右下角圆环同屏双显**外环（当前上下文剩余 %）+ 内环（账号模型配额剩余 %）**；当输入草稿 `≥ 4,000 tok` 或上轮暴增 `≥ 15,000 tok` 时弹出琥珀色预警条，支持一键 `/compact`。 |
+| **🀄 1. 免拆包满血反重力汉化（4,980+ 词条）** | 安装即默认生效（支持简/繁/粤/英/日 5 语实时热切） | 额外合入 **3,120+ 精校界面词条与 398 条动态句式规则**（完整覆盖 `2.36+` 最大化悬浮栏、缩放菜单、组织策略提示与 `/swarm` 蜂群面板），**不碰 `app.asar`**，客户端自动升级永远不掉中文！ |
+| **🌊 2. 首页 & 聊天背景零占卡交互水波纹** | 点击首页或对话空白处（`设置 → 外观` 可独立开关） | WebGL2 零拷贝水波纹引擎：首页呈现静谧字符云，**进入对话后平时 100% 透明且 0% GPU 占用**，点击两侧留白或空白处即荡开丝滑蓝紫水波纹（稳态仅 `~1.2 ms/帧`），点正文/代码块/按钮绝不误触！ |
+| **🌠 3. 小螃蟹流星御风巡游 & 空中许愿** | `Alt+Shift+M` 或 `Shift+单击小螃蟹`（闲置 ≥45s 亦会偶发） | 流星从输入框侧翼俯冲接起像素小螃蟹 `Clawd`，沿三次平滑抛物星轨横跨输入框滑翔一圈；**半空点中它立即爆出「✦ 许愿成功！灵感满格 ✦」星尘彩蛋**！ |
+| **🧘 4. 深潜专注模式 + 番茄冲刺庆典** | `Alt+Shift+F`（专注）<br/>`Alt+Shift+P`（番茄钟） | 开启专注后一键静默背景波纹与轮次徽章，小螃蟹戴上耳机安静陪伴并**强制禁飞防打扰**；底栏内嵌 `25/45 分钟` 冲刺胶囊，到点召唤**专属金色庆典流星**提醒休息 2 分钟。 |
+| **🛡️ 5. 双同心电量圆环 + 五维 Token 守门员** | 默认启用 `dual` 双环<br/>`Alt+Shift+T` 瞬开面板 | 右下角圆环同屏双显**外环（上下文剩余 %）+ 内环（模型配额剩余 %）**；守门员实时拦截 **KV 缓存雪崩重算（`≥25k` 且命中 `<35%`）**、**大草稿（`≥4k`）**、**单轮激增（`≥15k`）**、**工具空转/子代理暗烧（`≥8 次`/`≥30k`）** 与 **高水位滚雪球（`≥160k`）**，支持一键 `/compact`。 |
 | **玻璃试管、实测底栏与配额预测** | 圆环浮窗、模型配额页、输入框底栏 | 三档水位显示上下文占比。可用时显示模型 ID、TTFT、吐字速率和缓存命中率。配额按重置窗口累计采样，刷新后保留。 |
 | **提问导轨与长代码工具** | `Alt+↑/↓` 或悬停会话右侧刻度 | 搜索提问目录并跳到气泡。输出完成的 48 行以上代码可折叠为前 12 行，原生复制顶栏支持吸顶。 |
 | **四套配色与低干扰状态反馈** | 设置 → 外观 | 冷暖深浅四套配色可跟随系统。输入框用微光提示待决策、异常、长轮次完成，Auto 或宿主锁定的推理轨道显示银白切面。 |
@@ -60,7 +61,7 @@
 
 ### 🪟 Windows 一键安装（推荐 · 无需安装 Node.js）
 
-1. 从 **[Releases 页面](https://github.com/junjiemi23-ship-it/agy-claude-style-focus/releases)** 获取已发布的安装包，或从对应版本源码构建 **`AGY-Claude-Style-v2.4.2-Windows-x64.exe`**。
+1. 从 **[Releases 页面](https://github.com/junjiemi23-ship-it/agy-claude-style-focus/releases)** 获取已发布的安装包，或从对应版本源码构建 **`AGY-Claude-Style-v2.5.0-Windows-x64.exe`**。
 2. 双击运行，保持默认选中的 **「免后台常驻 · 随 Antigravity 启动并自动退出（推荐）」** 并点击安装：
    - **平时 0 后台进程常驻、不开机自启、不改任何原版安装文件**。
    - 桌面与开始菜单会自动生成 **`Antigravity (AGY Claude Style)`** 启动快捷方式。
@@ -92,7 +93,7 @@ npm run remove
 Windows 安装器亦支持静默命令行控制：
 ```powershell
 # 静默托管模式安装：
-.\AGY-Claude-Style-v2.4.2-Windows-x64.exe --silent --managed --desktop-shortcut
+.\AGY-Claude-Style-v2.5.0-Windows-x64.exe --silent --managed --desktop-shortcut
 
 # 一键静默无痕卸载：
 Start-Process "$env:LOCALAPPDATA\agy-claude-style\agy-claude-style-installer.exe" -ArgumentList "--uninstall","--silent" -Wait

@@ -297,6 +297,14 @@
       'Interactive character matrix ripple field on home view.',
       'ホーム背景クリックで文字グリッドの波紋アニメーションを再生します。',
     ],
+    setChatRippleTitle: ['聊天背景点击波纹', '聊天背景點擊波紋', '傾偈背景撳出波紋', 'Chat Background Click Ripple', 'チャット背景クリック波紋'],
+    setChatRippleDesc: [
+      '聊天页平时完全透明不晃眼，点击空白背景时荡开水波纹。',
+      '聊天頁平時完全透明不晃眼，點擊空白背景時蕩開水波紋。',
+      '傾偈頁平時全透明唔刺眼，撳空白背景先會散開水波紋。',
+      'Stays completely transparent while reading; click blank chat areas to trigger ripples.',
+      '通常時は完全に透明で邪魔にならず、余白クリック時のみ波紋が広がります。',
+    ],
     setInlineStatsTitle: ['对话内嵌统计与剩余用量环', '對話內嵌統計與剩餘用量環', '對話內嵌統計同剩餘用量環', 'Inline Stats & Remaining Ring', 'インライン統計＆残量リング'],
     setInlineStatsDesc: [
       '在对话底栏显示用量速率、缓存命中率与环形剩余容量占比。',
@@ -524,8 +532,37 @@
       if (lang === 'ja') return `残り ${remStr} / ${maxStr} (${remPctStr}%) · 使用済 ${usedStr} (${usedPctStr}%)${qTip}`;
       return `Remaining ${remStr} / ${maxStr} (${remPctStr}%) · Used ${usedStr} (${usedPctStr}%)${qTip}`;
     };
-    out.costGuardMessage = ({ hasDraftWarn, draftFmt, hasSpikeWarn, spikeTurn, spikeFmt }) => {
+    out.costGuardMessage = ({
+      hasDraftWarn,
+      draftFmt,
+      hasSpikeWarn,
+      spikeTurn,
+      spikeFmt,
+      hasCacheCliffWarn,
+      cliffFmt,
+      cliffHitPct,
+      hasToolLoopWarn,
+      loopTurn,
+      loopToolCalls,
+      subBurnFmt,
+      hasHighWaterWarn,
+      highWaterFmt,
+      highWaterPct,
+    }) => {
       const parts = [];
+      if (hasCacheCliffWarn) {
+        parts.push(
+          lang === 'zh-CN'
+            ? `缓存断崖 全价重算 ${cliffFmt} tok (命中 ${cliffHitPct}%)`
+            : lang === 'zh-TW'
+            ? `快取斷崖 全價重算 ${cliffFmt} tok (命中 ${cliffHitPct}%)`
+            : lang === 'yue'
+            ? `快取斷崖 全價重計 ${cliffFmt} tok (命中 ${cliffHitPct}%)`
+            : lang === 'ja'
+            ? `キャッシュ切れ 全額再計算 ${cliffFmt} tok (命中 ${cliffHitPct}%)`
+            : `Cache cliff: ${cliffFmt} uncached tok (${cliffHitPct}% hit)`
+        );
+      }
       if (hasDraftWarn) {
         parts.push(
           lang === 'zh-CN'
@@ -552,7 +589,48 @@
             : `#T${spikeTurn} spiked +${spikeFmt} tok`
         );
       }
-      return parts.join(' · ');
+      if (hasToolLoopWarn) {
+        if (loopToolCalls > 0) {
+          parts.push(
+            lang === 'zh-CN'
+              ? `#T${loopTurn} 连调 ${loopToolCalls} 次工具`
+              : lang === 'zh-TW'
+              ? `#T${loopTurn} 連調 ${loopToolCalls} 次工具`
+              : lang === 'yue'
+              ? `#T${loopTurn} 連行 ${loopToolCalls} 次工具`
+              : lang === 'ja'
+              ? `#T${loopTurn} ツール連続 ${loopToolCalls} 回`
+              : `#T${loopTurn} ${loopToolCalls} tool calls`
+          );
+        } else if (subBurnFmt) {
+          parts.push(
+            lang === 'zh-CN'
+              ? `子代理消耗 ${subBurnFmt} tok`
+              : lang === 'zh-TW'
+              ? `子代理消耗 ${subBurnFmt} tok`
+              : lang === 'yue'
+              ? `子代理燒咗 ${subBurnFmt} tok`
+              : lang === 'ja'
+              ? `サブエージェント ${subBurnFmt} tok`
+              : `Subagents ${subBurnFmt} tok`
+          );
+        }
+      }
+      if (hasHighWaterWarn) {
+        const pctSuffix = highWaterPct > 0 ? ` (${highWaterPct}%)` : '';
+        parts.push(
+          lang === 'zh-CN'
+            ? `高水位 ${highWaterFmt}${pctSuffix}，建议压缩`
+            : lang === 'zh-TW'
+            ? `高水位 ${highWaterFmt}${pctSuffix}，建議壓縮`
+            : lang === 'yue'
+            ? `高水位 ${highWaterFmt}${pctSuffix}，建議壓縮`
+            : lang === 'ja'
+            ? `高水位 ${highWaterFmt}${pctSuffix}・圧縮推奨`
+            : `High context ${highWaterFmt}${pctSuffix}, compact advised`
+        );
+      }
+      return parts.slice(0, 2).join(' · ');
     };
     out.sprintDoneToast = (mins) =>
       lang === 'zh-CN'

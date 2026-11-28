@@ -7,7 +7,7 @@ const { execFileSync, spawn } = require('child_process');
 const { PALETTE_OPTIONS } = require('./focus-core');
 
 const STYLE_ID = 'ag-claude-style-css';
-const PLUGIN_VERSION = '2.4.2';
+const PLUGIN_VERSION = '2.5.0';
 const SETTING_BINDING = '__agClaudeStyleSetting';
 const STARTUP_GRACE_SECONDS = 90;
 const IS_MAC = process.platform === 'darwin';
@@ -28,6 +28,7 @@ const DEFAULT_CONFIG = {
   palette: 'obsidian',
   homeLayout: 'studio',
   homeRipple: true,
+  chatRipple: true,
   composerRestyle: true,
   mascot: 'crab',
   crabSignboard: 'auto',
@@ -65,6 +66,7 @@ const CONFIG_VALIDATORS = {
   palette: PALETTE_OPTIONS,
   homeLayout: ['studio', 'classic', 'off'],
   homeRipple: 'boolean',
+  chatRipple: 'boolean',
   composerRestyle: 'boolean',
   mascot: ['crab', 'off'],
   crabSignboard: ['auto', 'care', 'off'],

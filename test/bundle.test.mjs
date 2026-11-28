@@ -491,7 +491,7 @@ test('inject expression mounts and REMOVE_EXPRESSION cleanly tears down on simul
     const settingKeys = new Set(
       appearancePanel.querySelectorAll('#ag-cs-settings-sec button').map((b) => b.getAttribute('data-ag-cs-key'))
     );
-    assert.equal(settingKeys.size, 28);
+    assert.equal(settingKeys.size, 29);
     for (const expectedKey of [
       'language',
       'homeLayout',
@@ -506,6 +506,7 @@ test('inject expression mounts and REMOVE_EXPRESSION cleanly tears down on simul
       'mascot',
       'crabSignboard',
       'homeRipple',
+      'chatRipple',
       'focusMode',
       'historyNavigation',
       'followUpSuggestions',
@@ -739,6 +740,46 @@ test('inject expression mounts and REMOVE_EXPRESSION cleanly tears down on simul
       body.removeChild(conversation);
       home.appendChild(inputBox);
       editorEl.textContent = '';
+    });
+
+    await t.test('chatRipple mounts transparent click-ripple on conversation-view when home is absent and ignores prose/controls', () => {
+      body.removeChild(home);
+      const conversation = makeNode('div', { attrs: { 'data-testid': 'conversation-view' }, clientWidth: 640, clientHeight: 480 });
+      const viewport = makeNode('div', { attrs: { 'data-testid': 'autoscroll-viewport' } });
+      const responseText = makeNode('div', { attrs: { 'data-testid': 'planner-response-text' } });
+      const para = makeNode('p', { text: '正文内容不应触发波纹' });
+      responseText.appendChild(para);
+      viewport.appendChild(responseText);
+      conversation.appendChild(viewport);
+      conversation.appendChild(inputBox);
+      body.appendChild(conversation);
+
+      const runtime = sandbox.window.__agClaudeStyle;
+      runtime.refreshConfig({ ...cdp.DEFAULT_CONFIG, chatRipple: true });
+      const host = conversation.querySelector('.ag-cs-ripple-host');
+      assert.ok(host, 'Expected ripple host mounted inside conversation-view');
+      assert.equal(host.getAttribute('data-ripple-mode'), 'chat');
+      assert.equal(runtime.getState().rippleMode, 'chat');
+
+      // Clicking paragraph text or composer button must NOT disturb wave; clicking blank viewport MUST disturb wave
+      assert.equal(runtime.getState().rippleActive, false);
+      conversation.dispatch('pointerdown', { button: 0, target: para, clientX: 120, clientY: 80 });
+      assert.equal(runtime.getState().rippleActive, false, 'clicking prose paragraph should not trigger ripple');
+
+      conversation.dispatch('pointerdown', { button: 0, target: modelBtn, clientX: 120, clientY: 420 });
+      assert.equal(runtime.getState().rippleActive, false, 'clicking composer button should not trigger ripple');
+
+      conversation.dispatch('pointerdown', { button: 0, target: viewport, clientX: 40, clientY: 200 });
+      assert.equal(runtime.getState().rippleActive, true, 'clicking blank conversation area should trigger ripple');
+
+      runtime.refreshConfig({ ...cdp.DEFAULT_CONFIG, chatRipple: false });
+      assert.equal(conversation.querySelector('.ag-cs-ripple-host'), null);
+
+      conversation.removeChild(inputBox);
+      body.removeChild(conversation);
+      body.insertBefore(home, dialog);
+      home.appendChild(inputBox);
+      runtime.refreshConfig(cdp.DEFAULT_CONFIG);
     });
 
     // Teardown must cleanly remove everything and restore host greeting text!

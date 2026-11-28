@@ -2429,29 +2429,111 @@
     activeInfo = null,
     draftWarnTokens = 4000,
     turnSpikeWarnTokens = 15000,
+    cacheCliffWarnTokens = 25000,
+    cacheCliffMaxHitRatio = 0.35,
+    toolLoopWarnCount = 8,
+    subagentWarnTokens = 30000,
+    highWaterWarnTokens = 160000,
+    highWaterWarnPct = 65,
   } = {}) {
     const draft = Math.max(0, Math.round(Number(draftTokens) || 0));
     const dThreshold = Math.max(500, Number(draftWarnTokens) || 4000);
     const sThreshold = Math.max(2000, Number(turnSpikeWarnTokens) || 15000);
+    const cThreshold = Math.max(5000, Number(cacheCliffWarnTokens) || 25000);
+    const cMaxRatio = Math.min(0.8, Math.max(0.05, Number(cacheCliffMaxHitRatio) || 0.35));
+    const tThreshold = Math.max(3, Math.round(Number(toolLoopWarnCount) || 8));
+    const subThreshold = Math.max(5000, Number(subagentWarnTokens) || 30000);
+    const hwThreshold = Math.max(32000, Number(highWaterWarnTokens) || 160000);
+    const hwPctThreshold = Math.min(95, Math.max(40, Number(highWaterWarnPct) || 65));
 
     const hasDraftWarn = draft >= dThreshold;
     let spikeTurn = 0;
     let spikeTokens = 0;
+    let loopTurn = 0;
+    let loopToolCalls = 0;
+    let turnSubTokens = 0;
     const turns = Array.isArray(activeInfo?.turnDetails) ? activeInfo.turnDetails : [];
     if (turns.length > 0) {
       const last = turns[turns.length - 1];
+      const turnNo = Number(last?.turn || turns.length);
       const delta = Math.round(Number(last?.ctxDelta || 0));
       if (delta >= sThreshold) {
-        spikeTurn = Number(last?.turn || turns.length);
+        spikeTurn = turnNo;
         spikeTokens = delta;
       }
+      const toolCnt = Math.max(
+        Math.round(Number(last?.toolCalls || 0)),
+        Math.max(0, Math.round(Number(last?.calls || 0)) - 1)
+      );
+      if (toolCnt >= tThreshold) {
+        loopTurn = turnNo;
+        loopToolCalls = toolCnt;
+      }
+      turnSubTokens = Math.max(0, Math.round(Number(last?.subagentTokens || 0)));
     }
     const hasSpikeWarn = spikeTokens >= sThreshold;
-    const active = hasDraftWarn || hasSpikeWarn;
-    const isDanger = draft >= dThreshold * 2.5 || spikeTokens >= sThreshold * 2;
+
+    // 1. KV Cache Cliff: on call #2+, a large uncached fresh input with <35% cache hit means cache expired or model switched
+    const totalCalls = Math.round(
+      Number(
+        activeInfo?.totalCalls ??
+          activeInfo?.calls ??
+          turns.reduce((sum, item) => sum + Math.max(0, Number(item?.calls || 0)), 0)
+      ) || 0
+    );
+    const freshInput = Math.max(0, Math.round(Number(activeInfo?.lastFreshInput || 0)));
+    const cacheRead = Math.max(0, Math.round(Number(activeInfo?.lastCacheRead || 0)));
+    const callTotalIn = freshInput + cacheRead;
+    const cacheHitRatio = callTotalIn > 0 ? cacheRead / callTotalIn : 1;
+    const hasCacheCliffWarn = totalCalls >= 2 && freshInput >= cThreshold && cacheHitRatio < cMaxRatio;
+    const cacheCliffHitPct = hasCacheCliffWarn ? Math.round(cacheHitRatio * 100) : 0;
+
+    // 2. Runaway tool loop or heavy background subagent burn
+    const totalSubTokens = Math.max(turnSubTokens, Math.max(0, Math.round(Number(activeInfo?.subagentTokens || 0))));
+    const hasSubagentBurn = totalSubTokens >= subThreshold;
+    const hasToolLoopWarn = loopToolCalls >= tThreshold || hasSubagentBurn;
+    if (hasToolLoopWarn && !loopTurn) {
+      loopTurn = turns.length || 1;
+    }
+
+    // 3. High-water snowballing context (>=160k tokens or >=65% on real model windows)
+    const ctxUsed = Math.max(0, Math.round(Number(activeInfo?.contextUsed || 0)));
+    const maxCtx = Math.max(0, Math.round(Number(activeInfo?.maxContextTokens || 0)));
+    const rawPct = maxCtx > 0 ? (ctxUsed / maxCtx) * 100 : Number(activeInfo?.contextPct || 0);
+    const hasHighWaterWarn = ctxUsed >= hwThreshold || (maxCtx >= 64000 && rawPct >= hwPctThreshold);
+    const highWaterPct = hasHighWaterWarn ? Math.min(100, Math.round(rawPct || (ctxUsed / 256000) * 100)) : 0;
+
+    const active = hasDraftWarn || hasSpikeWarn || hasCacheCliffWarn || hasToolLoopWarn || hasHighWaterWarn;
+    const isDanger =
+      draft >= dThreshold * 2.5 ||
+      spikeTokens >= sThreshold * 2 ||
+      (hasCacheCliffWarn && freshInput >= cThreshold * 2) ||
+      loopToolCalls >= tThreshold * 2 ||
+      totalSubTokens >= subThreshold * 2.5 ||
+      ctxUsed >= 220000 ||
+      (maxCtx >= 64000 && rawPct >= 85);
     const level = !active ? 'ok' : isDanger ? 'danger' : 'warn';
-    const kind = hasDraftWarn && hasSpikeWarn ? 'both' : hasDraftWarn ? 'draft' : hasSpikeWarn ? 'spike' : 'none';
-    const signature = active ? `${kind}:d${hasDraftWarn ? Math.floor(draft / 500) : 0}:t${spikeTurn}:${spikeTokens}` : '';
+
+    let kind = 'none';
+    if (active) {
+      const activeKinds = [];
+      if (hasDraftWarn) activeKinds.push('draft');
+      if (hasSpikeWarn) activeKinds.push('spike');
+      if (hasCacheCliffWarn) activeKinds.push('cache-cliff');
+      if (hasToolLoopWarn) activeKinds.push('tool-loop');
+      if (hasHighWaterWarn) activeKinds.push('high-water');
+      if (activeKinds.length === 1) kind = activeKinds[0];
+      else if (activeKinds.length === 2 && hasDraftWarn && hasSpikeWarn) kind = 'both';
+      else kind = 'multi';
+    }
+
+    const sigParts = [];
+    if (hasDraftWarn) sigParts.push(`d${Math.floor(draft / 500)}`);
+    if (hasSpikeWarn) sigParts.push(`t${spikeTurn}:${spikeTokens}`);
+    if (hasCacheCliffWarn) sigParts.push(`cc${totalCalls}:${Math.floor(freshInput / 5000)}`);
+    if (hasToolLoopWarn) sigParts.push(`lp${loopTurn}:${loopToolCalls}:${Math.floor(totalSubTokens / 10000)}`);
+    if (hasHighWaterWarn) sigParts.push(`hw${Math.floor(ctxUsed / 32000)}`);
+    const signature = active ? `${kind}:${sigParts.join(':')}` : '';
 
     return {
       active,
@@ -2462,6 +2544,16 @@
       hasSpikeWarn,
       spikeTurn,
       spikeTokens,
+      hasCacheCliffWarn,
+      cacheCliffTokens: hasCacheCliffWarn ? freshInput : 0,
+      cacheCliffHitPct,
+      hasToolLoopWarn,
+      loopTurn,
+      loopToolCalls,
+      subagentBurnTokens: hasSubagentBurn ? totalSubTokens : 0,
+      hasHighWaterWarn,
+      highWaterTokens: hasHighWaterWarn ? ctxUsed : 0,
+      highWaterPct,
       signature,
     };
   }

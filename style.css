@@ -476,6 +476,7 @@ html[data-ag-cs-style] .ag-cs-ripple-host {
   z-index: 0;
   overflow: hidden;
   pointer-events: none;
+  contain: strict;
 }
 
 html[data-ag-cs-style] .ag-cs-ripple-canvas {
@@ -484,10 +485,20 @@ html[data-ag-cs-style] .ag-cs-ripple-canvas {
   left: 0;
   display: block;
   pointer-events: none;
+  will-change: transform;
 }
 
 html[data-ag-cs-style] .agy-home > :not(.ag-cs-ripple-host) {
   position: relative;
+  z-index: 1;
+}
+
+html[data-ag-cs-style] [data-testid="conversation-view"]:has(> .ag-cs-ripple-host) {
+  position: relative;
+  isolation: isolate;
+}
+
+html[data-ag-cs-style] [data-testid="conversation-view"] > :not(.ag-cs-ripple-host):not(.absolute) {
   z-index: 1;
 }
 

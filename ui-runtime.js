@@ -1251,20 +1251,62 @@
     }
   }
 
-  // ── Home Interactive ASCII Matrix & Ripple Field ───────────────────────
+  // ── Home & Chat Interactive ASCII Matrix & Ripple Field ────────────────
   let rippleMount = null;
+  const CHAT_RIPPLE_IGNORE_SELECTOR = [
+    'button', 'a', 'input', 'textarea', 'select', 'summary', 'label',
+    '[role="button"]', '[role="menuitem"]', '[role="option"]', '[role="tab"]', '[role="slider"]', '[role="dialog"]',
+    '[contenteditable="true"]',
+    '[data-testid="agent-input-box"]', '.surface-composer',
+    '[data-testid="user-message-bubble"]', '.agy-user-bubble',
+    '[data-testid="planner-response-text"] p',
+    '[data-testid="planner-response-text"] li',
+    '[data-testid="planner-response-text"] table',
+    '[data-testid="planner-response-text"] blockquote',
+    '[data-testid="planner-response-text"] h1',
+    '[data-testid="planner-response-text"] h2',
+    '[data-testid="planner-response-text"] h3',
+    '[data-testid="planner-response-text"] h4',
+    'pre', 'code', '.code-block',
+    '[data-testid="worked-for-collapsible"]', '[data-testid="thinking-collapsible-trigger"]',
+    '[data-testid="overlay-scrollbar"]', '[data-testid="conversation-navigator"]',
+    '[data-testid="subagent-tab-conversation"]',
+  ].join(', ');
 
   function motionReduced() {
     return typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
   }
 
-  function readRipplePalette(canvas) {
+  function rippleNow() {
+    return typeof performance !== 'undefined' && performance && typeof performance.now === 'function'
+      ? performance.now()
+      : Date.now();
+  }
+
+  function readRipplePalette(canvas, quietIdle = false) {
     const cs = getComputedStyle(canvas);
     const ink = rippleCore.parseCssColorToRgb(cs.getPropertyValue('--ag-cs-ripple-ink')) || [136, 146, 159];
     const wave = rippleCore.parseCssColorToRgb(cs.getPropertyValue('--ag-cs-ripple-wave')) || [127, 166, 255];
     const dark = isDarkTheme();
     const fontFamily = cs.getPropertyValue('--font-mono').trim() || 'ui-monospace, Consolas, monospace';
-    return { ink, wave, dark, fontFamily };
+    return quietIdle ? { ink, wave, dark, fontFamily, idleAlpha: 0 } : { ink, wave, dark, fontFamily };
+  }
+
+  function isChatRippleBlankTarget(target) {
+    const el = target && target.closest ? target : target?.parentElement;
+    if (!el || !el.closest) return true;
+    if (isOwnPluginNode(el)) return false;
+    return !el.closest(CHAT_RIPPLE_IGNORE_SELECTOR);
+  }
+
+  function resolveRippleTarget() {
+    const home = cfg.homeRipple !== false && cfg.homeLayout !== 'off' ? document.querySelector('.agy-home') : null;
+    if (home) return { root: home, mode: 'home' };
+    if (cfg.chatRipple !== false) {
+      const cv = getMainConversation(document.activeElement);
+      if (cv) return { root: cv, mode: 'chat' };
+    }
+    return null;
   }
 
   function unmountRipple() {
@@ -1274,6 +1316,9 @@
     if (rippleMount.ro && typeof rippleMount.ro.disconnect === 'function') rippleMount.ro.disconnect();
     if (rippleMount.root && typeof rippleMount.root.removeEventListener === 'function') {
       rippleMount.root.removeEventListener('pointerdown', rippleMount.onPress);
+      if (rippleMount.onMultiClickGuard) {
+        rippleMount.root.removeEventListener('mousedown', rippleMount.onMultiClickGuard);
+      }
     }
     document.removeEventListener('visibilitychange', rippleMount.onVis);
     if (rippleMount.field && typeof rippleMount.field.dispose === 'function') {
@@ -1286,23 +1331,33 @@
   }
 
   function syncRipple() {
-    const home = cfg.homeRipple !== false && cfg.homeLayout !== 'off' ? document.querySelector('.agy-home') : null;
-    if (rippleMount && (rippleMount.root !== home || !rippleMount.canvas.isConnected)) {
+    const target = resolveRippleTarget();
+    const rootEl = target ? target.root : null;
+    const mode = target ? target.mode : '';
+    if (rippleMount && (rippleMount.root !== rootEl || rippleMount.mode !== mode || !rippleMount.canvas.isConnected)) {
       unmountRipple();
     }
-    if (!home || rippleMount) return;
+    if (!rootEl || rippleMount) return;
 
+    const quietIdle = mode === 'chat';
+    if (typeof rootEl.insertBefore !== 'function' && typeof rootEl.appendChild !== 'function') return;
     const host = document.createElement('div');
     host.className = 'ag-cs-ripple-host';
+    host.setAttribute('data-ripple-mode', mode);
     host.setAttribute('aria-hidden', 'true');
     const canvas = document.createElement('canvas');
     canvas.className = 'ag-cs-ripple-canvas';
     canvas.setAttribute('aria-hidden', 'true');
     host.appendChild(canvas);
-    home.insertBefore(host, home.firstChild);
+    if (typeof rootEl.insertBefore === 'function') {
+      rootEl.insertBefore(host, rootEl.firstChild || null);
+    } else {
+      rootEl.appendChild(host);
+    }
 
     const state = {
-      root: home,
+      root: rootEl,
+      mode,
       host,
       canvas,
       width: -1,
@@ -1316,14 +1371,17 @@
       onPress: null,
       onVis: null,
     };
-    let previous = performance.now();
+    let previous = rippleNow();
+    let lastDisturbAt = -1000;
+    let cachedPal = null;
     let frameWanted = false;
     let drawnOnce = false;
 
     function layout() {
-      const w = home.clientWidth;
-      const h = home.clientHeight;
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const w = rootEl.clientWidth || 0;
+      const h = rootEl.clientHeight || 0;
+      const rawDpr = (typeof window !== 'undefined' && window.devicePixelRatio) || 1;
+      const dpr = quietIdle ? Math.min(rawDpr, 1) : Math.min(rawDpr, 2);
       if (w === state.width && h === state.height && dpr === state.dpr) return;
       state.width = w;
       state.height = h;
@@ -1356,15 +1414,16 @@
       state.timer = 0;
       if (destroyed || frameWanted) return;
       if (document.hidden) {
-        if (!drawnOnce && canvas.width > 0) drawFrame(performance.now());
+        if (!drawnOnce && canvas.width > 0) drawFrame(rippleNow());
         return;
       }
+      if (typeof requestAnimationFrame !== 'function') return;
       frameWanted = true;
       state.rafId = requestAnimationFrame(drawFrame);
     }
 
     function sleep(now) {
-      if (destroyed || document.hidden) return;
+      if (destroyed || document.hidden || quietIdle) return;
       const period = 1000 / rippleCore.RIPPLE.changeRate;
       state.timer = setTimeout(wake, period - (now % period) + 1);
     }
@@ -1373,54 +1432,75 @@
       state.rafId = 0;
       frameWanted = false;
       if (destroyed) return;
+      const ts = typeof now === 'number' ? now : rippleNow();
       const still = motionReduced();
-      if (state.waves) state.waves.advance(still ? 0 : (now - previous) / 1000);
-      previous = now;
-      if (canvas.width > 0 && state.field && state.field.needsDraw(now, still)) {
-        const pal = readRipplePalette(canvas);
-        state.field.draw(now, pal, still);
+      if (state.waves) state.waves.advance(still ? 0 : (ts - previous) / 1000);
+      previous = ts;
+      const idleAlpha = quietIdle ? 0 : undefined;
+      if (canvas.width > 0 && state.field && state.field.needsDraw(ts, still, idleAlpha)) {
+        if (!cachedPal) cachedPal = readRipplePalette(canvas, quietIdle);
+        state.field.draw(ts, cachedPal, still);
         drawnOnce = true;
       }
       if (state.field && state.field.busy() && !still) wake();
-      else sleep(now);
+      else sleep(ts);
     }
 
     state.onPress = (ev) => {
-      if (ev.button !== 0 || motionReduced() || !state.waves) return;
-      const rect = canvas.getBoundingClientRect();
+      if (ev.button !== 0 || cfg.focusMode === true || motionReduced() || !state.waves) return;
+      if (quietIdle && !isChatRippleBlankTarget(ev.target)) return;
+      const now = rippleNow();
+      if (now - lastDisturbAt < 40) return;
+      lastDisturbAt = now;
+      const rect = typeof canvas.getBoundingClientRect === 'function'
+        ? canvas.getBoundingClientRect()
+        : { left: 0, top: 0 };
       const col = Math.floor((ev.clientX - rect.left) / rippleCore.RIPPLE.cellWidth);
       const row = Math.floor((ev.clientY - rect.top) / rippleCore.RIPPLE.cellHeight);
-      previous = performance.now();
+      if (!frameWanted) previous = now;
       state.waves.disturb(col, row);
       wake();
     };
-    home.addEventListener('pointerdown', state.onPress, { passive: true });
+    state.onMultiClickGuard = quietIdle
+      ? (ev) => {
+          if (ev.button === 0 && ev.detail >= 2 && cfg.focusMode !== true && isChatRippleBlankTarget(ev.target)) {
+            ev.preventDefault();
+          }
+        }
+      : null;
+    if (typeof rootEl.addEventListener === 'function') {
+      rootEl.addEventListener('pointerdown', state.onPress, { passive: true });
+      if (state.onMultiClickGuard) rootEl.addEventListener('mousedown', state.onMultiClickGuard);
+    }
 
     state.onVis = () => {
       if (!document.hidden) {
-        previous = performance.now();
-        wake();
+        previous = rippleNow();
+        if (!quietIdle || !drawnOnce || (state.field && state.field.busy())) wake();
       } else {
         clearTimeout(state.timer);
         state.timer = 0;
-        if (state.rafId) cancelAnimationFrame(state.rafId);
+        if (state.rafId && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(state.rafId);
         state.rafId = 0;
         frameWanted = false;
       }
     };
-    document.addEventListener('visibilitychange', state.onVis);
+    if (typeof document.addEventListener === 'function') {
+      document.addEventListener('visibilitychange', state.onVis);
+    }
 
     if (typeof ResizeObserver === 'function') {
       state.ro = new ResizeObserver(() => {
         layout();
         wake();
       });
-      state.ro.observe(home);
+      state.ro.observe(rootEl);
     }
     layout();
     state.refreshTheme = () => {
+      cachedPal = null;
       if (state.field) state.field.invalidate();
-      if (document.hidden && canvas.width > 0) drawFrame(performance.now());
+      if (document.hidden && canvas.width > 0) drawFrame(rippleNow());
       else wake();
     };
     wake();
@@ -6242,6 +6322,9 @@
     }
     const draftFmt = usageCore.formatCompactTokens(guard.draftTokens);
     const spikeFmt = usageCore.formatCompactTokens(guard.spikeTokens);
+    const cliffFmt = guard.hasCacheCliffWarn ? usageCore.formatCompactTokens(guard.cacheCliffTokens) : '';
+    const subBurnFmt = guard.subagentBurnTokens > 0 ? usageCore.formatCompactTokens(guard.subagentBurnTokens) : '';
+    const highWaterFmt = guard.hasHighWaterWarn ? usageCore.formatCompactTokens(guard.highWaterTokens) : '';
     const msg =
       typeof ui.costGuardMessage === 'function'
         ? ui.costGuardMessage({
@@ -6250,6 +6333,16 @@
             hasSpikeWarn: guard.hasSpikeWarn,
             spikeTurn: guard.spikeTurn,
             spikeFmt,
+            hasCacheCliffWarn: guard.hasCacheCliffWarn,
+            cliffFmt,
+            cliffHitPct: guard.cacheCliffHitPct,
+            hasToolLoopWarn: guard.hasToolLoopWarn,
+            loopTurn: guard.loopTurn,
+            loopToolCalls: guard.loopToolCalls,
+            subBurnFmt,
+            hasHighWaterWarn: guard.hasHighWaterWarn,
+            highWaterFmt,
+            highWaterPct: guard.highWaterPct,
           })
         : `Token Guard: ~${draftFmt}`;
     const barKey = `${guard.signature}|${guard.level}|${msg}`;
@@ -6500,6 +6593,15 @@
           [false, ui.offLabel || 'Off'],
         ],
       },
+      chatRipple: {
+        key: 'chatRipple',
+        title: ui.setChatRippleTitle || 'Chat Background Click Ripple',
+        desc: ui.setChatRippleDesc || 'Stays completely transparent while reading; click blank chat areas to trigger ripples.',
+        opts: [
+          [true, ui.onLabel || 'On'],
+          [false, ui.offLabel || 'Off'],
+        ],
+      },
       inlineStats: {
         key: 'inlineStats',
         title: ui.setInlineStatsTitle || 'Inline Stats & Remaining Ring',
@@ -6649,7 +6751,7 @@
       {
         id: 'interaction',
         title: ui.grpInteraction || 'Slider, Caret & Mascot',
-        keys: ['effortSliderStyle', 'effortAccent', 'performanceBackdrop', 'smoothCaret', 'mascot', 'crabSignboard', 'homeRipple', 'quickContextMenu'],
+        keys: ['effortSliderStyle', 'effortAccent', 'performanceBackdrop', 'smoothCaret', 'mascot', 'crabSignboard', 'homeRipple', 'chatRipple', 'quickContextMenu'],
       },
       {
         id: 'focus',
@@ -7601,6 +7703,8 @@
         usageRecordsCount: usageRecords.size,
         hasPanel: Boolean(panelEl && panelEl.isConnected),
         hasRipple: Boolean(rippleMount && rippleMount.canvas.isConnected),
+        rippleMode: rippleMount && rippleMount.canvas.isConnected ? rippleMount.mode : null,
+        rippleActive: Boolean(rippleMount && rippleMount.waves && rippleMount.waves.active()),
         hasCrab: Boolean(crabState.root && crabState.root.isConnected),
         hasMeteor: Boolean(meteorState.stageEl && meteorState.stageEl.isConnected),
         hasSmoothCaret: Boolean(document.querySelector('.ag-cs-smooth-caret')),

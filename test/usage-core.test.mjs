@@ -1057,6 +1057,58 @@ test('computeRingTelemetry dual mode and evaluateCostGuard detect draft/turn spi
   assert.equal(spiked.hasSpikeWarn, true);
   assert.equal(spiked.spikeTurn, 3);
   assert.equal(spiked.spikeTokens, 21000);
+
+  // First call cold start (~22k uncached) must NOT false-alarm as cache cliff
+  const coldFirstCall = usageCore.evaluateCostGuard({
+    draftTokens: 0,
+    activeInfo: {
+      totalCalls: 1,
+      lastFreshInput: 22000,
+      lastCacheRead: 0,
+      turnDetails: [{ turn: 1, calls: 1, toolCalls: 0, ctxDelta: 4000 }],
+    },
+  });
+  assert.equal(coldFirstCall.hasCacheCliffWarn, false);
+  assert.equal(coldFirstCall.active, false);
+
+  // Call #2+ KV cache cliff (e.g. 98k uncached fresh input, 3k cache read -> 3% hit, danger level)
+  const cliff = usageCore.evaluateCostGuard({
+    draftTokens: 0,
+    activeInfo: {
+      totalCalls: 12,
+      lastFreshInput: 98000,
+      lastCacheRead: 3000,
+      contextUsed: 101000,
+      maxContextTokens: 256000,
+      turnDetails: [{ turn: 4, calls: 2, toolCalls: 1, ctxDelta: 2500 }],
+    },
+  });
+  assert.equal(cliff.active, true);
+  assert.equal(cliff.kind, 'cache-cliff');
+  assert.equal(cliff.level, 'danger');
+  assert.equal(cliff.hasCacheCliffWarn, true);
+  assert.equal(cliff.cacheCliffTokens, 98000);
+  assert.equal(cliff.cacheCliffHitPct, 3);
+
+  // Runaway tool loop (>=8 tool calls in one turn) & high-water context (>=160k)
+  const loopAndHigh = usageCore.evaluateCostGuard({
+    draftTokens: 0,
+    activeInfo: {
+      totalCalls: 15,
+      lastFreshInput: 4000,
+      lastCacheRead: 168000,
+      contextUsed: 172000,
+      maxContextTokens: 256000,
+      turnDetails: [{ turn: 5, calls: 10, toolCalls: 9, ctxDelta: 11000 }],
+    },
+  });
+  assert.equal(loopAndHigh.active, true);
+  assert.equal(loopAndHigh.kind, 'multi');
+  assert.equal(loopAndHigh.hasToolLoopWarn, true);
+  assert.equal(loopAndHigh.loopToolCalls, 9);
+  assert.equal(loopAndHigh.hasHighWaterWarn, true);
+  assert.equal(loopAndHigh.highWaterTokens, 172000);
+  assert.equal(loopAndHigh.highWaterPct, 67);
 });
 
 test('computeContextVial uses nominal capacity without context limits and scales with observed limits', () => {

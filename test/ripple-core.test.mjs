@@ -84,3 +84,34 @@ test('createWaveField idle advance short-circuits cleanly without disturbing res
     assert.equal(wf.height[i], 0);
   }
 });
+
+test('createGlyphField with idleAlpha 0 stays completely transparent at rest and lights up only on wave disturbance', () => {
+  const fills = [];
+  const canvas = {
+    width: 70,
+    height: 150,
+    ownerDocument: { createElement: () => ({ getContext: () => null }) },
+    getContext(type) {
+      if (type !== '2d') return null;
+      return {
+        setTransform() {},
+        clearRect() { fills.length = 0; },
+        fillText(ch, x, y) { fills.push({ ch, x, y, style: this.fillStyle }); },
+      };
+    },
+  };
+  const wf = rippleCore.createWaveField(10, 10, () => 0.5);
+  const gf = rippleCore.createGlyphField(canvas, 10, 10, wf);
+  const pal = { ink: [136, 146, 159], wave: [127, 166, 255], dark: true, fontFamily: 'monospace', idleAlpha: 0 };
+
+  assert.equal(gf.needsDraw(1000, false, 0), true, 'initial stale frame draws once to clear');
+  gf.draw(1000, pal, false);
+  assert.equal(fills.length, 0, 'idle chat ripple draws zero visible glyphs');
+  assert.equal(gf.needsDraw(2500, false, 0), false, 'does not wake on glyph tick when idleAlpha is 0');
+
+  wf.disturb(5, 5);
+  wf.advance(0.04);
+  assert.equal(gf.needsDraw(2540, false, 0), true);
+  gf.draw(2540, pal, false);
+  assert.ok(fills.length > 0, 'disturbance lights up wave glyphs');
+});

@@ -3,6 +3,7 @@
   "palette": "obsidian",
   "homeLayout": "studio",
   "homeRipple": true,
+  "chatRipple": true,
   "composerRestyle": true,
   "mascot": "crab",
   "crabSignboard": "auto",

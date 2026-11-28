@@ -32,9 +32,10 @@
     patchFloor: 0.3,
   };
 
-  const WAVE_STEP = 1 / 600;
+  const WAVE_STEP = 1 / 300;
   const MAX_ADVANCE = 0.05;
   const REST_HEIGHT = 0.003;
+  const MAX_SOURCES = 5;
   const DIGITS = '0123456789';
   const LETTERS = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';
   const GLYPHS = DIGITS + LETTERS;
@@ -100,13 +101,14 @@
     const heightSquared = cellHeight * cellHeight;
     let sources = [];
     let moving = false;
+    let farInitialized = false;
     let behind = 0;
 
     for (let row = 0; row < rows; row++) {
       for (let column = 0; column < columns; column++) {
         const cell = row * columns + column;
         const noise = fractalNoise((column * cellWidth) / RIPPLE.turbulenceScale + seed, (row * cellHeight) / RIPPLE.turbulenceScale + seed);
-        speedFactor[cell] = Math.min(1.4, Math.max(0.3, 1 + RIPPLE.turbulence * (noise - 0.5) * 3.2));
+        speedFactor[cell] = Math.min(1.15, Math.max(0.3, 1 + RIPPLE.turbulence * (noise - 0.5) * 2.6));
         const edge = Math.min(column, row, columns - 1 - column, rows - 1 - row);
         const border = Math.max(0, 1 - edge / RIPPLE.borderCells) ** 2;
         damping[cell] = RIPPLE.damping + border * 12;
@@ -114,11 +116,35 @@
     }
 
     function raiseSpeeds(column, row) {
-      for (let r = 0; r < rows; r++) {
-        for (let c = 0; c < columns; c++) {
-          const cell = r * columns + c;
-          const distance = Math.hypot((c - column) * cellWidth, (r - row) * cellHeight);
-          const speed = (RIPPLE.speedFar + (RIPPLE.speedNear - RIPPLE.speedFar) * Math.exp(-distance / RIPPLE.speedFalloff)) * speedFactor[cell];
+      const baseFarSq = RIPPLE.speedFar * RIPPLE.speedFar;
+      if (!farInitialized) {
+        for (let cell = 0; cell < cells; cell++) {
+          const sf = speedFactor[cell];
+          const sq = baseFarSq * sf * sf;
+          if (sq > speedSquared[cell]) speedSquared[cell] = sq;
+        }
+        farInitialized = true;
+      }
+      const cutoff = RIPPLE.speedFalloff * 4.5;
+      const cutoffSq = cutoff * cutoff;
+      const reachC = Math.ceil(cutoff / cellWidth);
+      const reachR = Math.ceil(cutoff / cellHeight);
+      const rMin = Math.max(0, row - reachR);
+      const rMax = Math.min(rows - 1, row + reachR);
+      const cMin = Math.max(0, column - reachC);
+      const cMax = Math.min(columns - 1, column + reachC);
+      const deltaSpeed = RIPPLE.speedNear - RIPPLE.speedFar;
+      const invFalloff = -1 / RIPPLE.speedFalloff;
+      for (let r = rMin; r <= rMax; r++) {
+        const dy = (r - row) * cellHeight;
+        const dySq = dy * dy;
+        const rowOff = r * columns;
+        for (let c = cMin; c <= cMax; c++) {
+          const dx = (c - column) * cellWidth;
+          const dSq = dx * dx + dySq;
+          if (dSq > cutoffSq) continue;
+          const cell = rowOff + c;
+          const speed = (RIPPLE.speedFar + deltaSpeed * Math.exp(Math.sqrt(dSq) * invFalloff)) * speedFactor[cell];
           const squared = speed * speed;
           if (squared > speedSquared[cell]) speedSquared[cell] = squared;
         }
@@ -126,45 +152,48 @@
     }
 
     function drive() {
+      const omega = 2 * Math.PI * RIPPLE.sourceFrequency;
+      let write = 0;
       for (let s = 0; s < sources.length; s++) {
         const source = sources[s];
-        const envelope = Math.sin((Math.PI * source.time) / source.duration);
-        const rate = Math.cos(2 * Math.PI * RIPPLE.sourceFrequency * source.time) * 2 * Math.PI * RIPPLE.sourceFrequency;
-        const radius = RIPPLE.sourceRadius * source.radiusScale;
-        const reachColumns = Math.ceil((radius * 3) / cellWidth);
-        const reachRows = Math.ceil((radius * 3) / cellHeight);
-        for (let r = Math.max(0, source.row - reachRows); r <= Math.min(rows - 1, source.row + reachRows); r++) {
-          for (let c = Math.max(0, source.column - reachColumns); c <= Math.min(columns - 1, source.column + reachColumns); c++) {
-            const dx = (c - source.column) * cellWidth;
-            const dy = (r - source.row) * cellHeight;
-            const gauss = Math.exp(-(dx * dx + dy * dy) / (2 * radius * radius));
-            height[r * columns + c] += RIPPLE.sourceAmplitude * source.amplitudeScale * envelope * rate * gauss * WAVE_STEP;
+        const pulse = Math.sin((Math.PI * source.time) / source.duration) * Math.cos(omega * source.time) * omega;
+        const { r0, r1, c0, spanCols, weights } = source;
+        let wIdx = 0;
+        for (let r = r0; r <= r1; r++) {
+          let cell = r * columns + c0;
+          for (let k = 0; k < spanCols; k++) {
+            height[cell + k] += pulse * weights[wIdx++];
           }
         }
         source.time += WAVE_STEP;
+        if (source.time < source.duration) sources[write++] = source;
       }
-      sources = sources.filter((source) => source.time < source.duration);
+      sources.length = write;
     }
 
     function step() {
       for (let r = 0; r < rows; r++) {
+        const rowOff = r * columns;
+        const upOff = r > 0 ? -columns : 0;
+        const downOff = r < rows - 1 ? columns : 0;
         for (let c = 0; c < columns; c++) {
-          const cell = r * columns + c;
+          const cell = rowOff + c;
           const here = height[cell];
           const left = height[c > 0 ? cell - 1 : cell];
           const right = height[c < columns - 1 ? cell + 1 : cell];
-          const above = height[r > 0 ? cell - columns : cell];
-          const below = height[r < rows - 1 ? cell + columns : cell];
+          const above = height[cell + upOff];
+          const below = height[cell + downOff];
           const laplacian = (left + right - 2 * here) / widthSquared + (above + below - 2 * here) / heightSquared;
           velocity[cell] += (speedSquared[cell] * laplacian - damping[cell] * velocity[cell]) * WAVE_STEP;
         }
       }
       let peak = 0;
+      const dcDecay = 1 - 0.35 * WAVE_STEP;
       for (let cell = 0; cell < cells; cell++) {
-        height[cell] += velocity[cell] * WAVE_STEP;
-        // Bleed any uniform DC offset gently so small/narrow windows also settle to rest.
-        height[cell] *= 1 - 0.35 * WAVE_STEP;
-        peak = Math.max(peak, Math.abs(height[cell]));
+        const h = (height[cell] + velocity[cell] * WAVE_STEP) * dcDecay;
+        height[cell] = h;
+        const absH = h < 0 ? -h : h;
+        if (absH > peak) peak = absH;
       }
       drive();
       moving = sources.length > 0 || peak > REST_HEIGHT;
@@ -172,6 +201,7 @@
         height.fill(0);
         velocity.fill(0);
         speedSquared.fill(0);
+        farInitialized = false;
       }
     }
 
@@ -183,13 +213,39 @@
         const c = Math.max(0, Math.min(columns - 1, Math.floor(column)));
         const r = Math.max(0, Math.min(rows - 1, Math.floor(row)));
         raiseSpeeds(c, r);
+        const duration = (1 + Math.floor(random() * 2)) / RIPPLE.sourceFrequency;
+        const radiusScale = 0.7 + random() * 1.1;
+        const amplitudeScale = 0.6 + random() * 0.8;
+        const radius = RIPPLE.sourceRadius * radiusScale;
+        const invTwoSigmaSq = -1 / (2 * radius * radius);
+        const reachColumns = Math.ceil((radius * 3) / cellWidth);
+        const reachRows = Math.ceil((radius * 3) / cellHeight);
+        const r0 = Math.max(0, r - reachRows);
+        const r1 = Math.min(rows - 1, r + reachRows);
+        const c0 = Math.max(0, c - reachColumns);
+        const c1 = Math.min(columns - 1, c + reachColumns);
+        const spanCols = c1 - c0 + 1;
+        const spanRows = r1 - r0 + 1;
+        const weights = new Float32Array(spanCols * spanRows);
+        const scale = RIPPLE.sourceAmplitude * amplitudeScale * WAVE_STEP;
+        let wIdx = 0;
+        for (let rr = r0; rr <= r1; rr++) {
+          const dy = (rr - r) * cellHeight;
+          const dySq = dy * dy;
+          for (let cc = c0; cc <= c1; cc++) {
+            const dx = (cc - c) * cellWidth;
+            weights[wIdx++] = scale * Math.exp((dx * dx + dySq) * invTwoSigmaSq);
+          }
+        }
+        if (sources.length >= MAX_SOURCES) sources.shift();
         sources.push({
-          column: c,
-          row: r,
           time: 0,
-          duration: (1 + Math.floor(random() * 2)) / RIPPLE.sourceFrequency,
-          radiusScale: 0.7 + random() * 1.1,
-          amplitudeScale: 0.6 + random() * 0.8,
+          duration,
+          r0,
+          r1,
+          c0,
+          spanCols,
+          weights,
         });
         moving = true;
       },
@@ -255,13 +311,15 @@ void main() {
 }`;
 
   function createWebGL2Renderer(canvas, columns, rows) {
-    const gl = canvas.getContext('webgl2', { alpha: true, premultipliedAlpha: true, antialias: false, preserveDrawingBuffer: true });
+    if (!canvas || typeof canvas.getContext !== 'function') return null;
+    const gl = canvas.getContext('webgl2', { alpha: true, premultipliedAlpha: true, antialias: false, preserveDrawingBuffer: false });
     if (!gl) return null;
+    if (!canvas.ownerDocument || typeof canvas.ownerDocument.createElement !== 'function') return null;
     const atlasCanvas = canvas.ownerDocument.createElement('canvas');
-    const atlasContext = atlasCanvas.getContext('2d');
+    const atlasContext = atlasCanvas && typeof atlasCanvas.getContext === 'function' ? atlasCanvas.getContext('2d') : null;
     if (!atlasContext) return null;
     const data = new Uint8Array(columns * rows * 4);
-    let program, cellTexture, atlasTexture, uniforms, atlasKey = '';
+    let program, cellTexture, atlasTexture, uniforms, atlasKey = '', cellAllocated = false;
 
     function compile(type, source) {
       const sh = gl.createShader(type);
@@ -298,6 +356,7 @@ void main() {
       gl.uniform1i(uniforms.cells, 0);
       gl.uniform1i(uniforms.atlas, 1);
       atlasKey = '';
+      cellAllocated = false;
     }
 
     function buildAtlas(font, dpr) {
@@ -339,7 +398,12 @@ void main() {
         gl.uniform3f(uniforms.wave, palette.wave[0] / 255, palette.wave[1] / 255, palette.wave[2] / 255);
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, cellTexture);
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, columns, rows, 0, gl.RGBA, gl.UNSIGNED_BYTE, data);
+        if (!cellAllocated || typeof gl.texSubImage2D !== 'function') {
+          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, columns, rows, 0, gl.RGBA, gl.UNSIGNED_BYTE, data);
+          cellAllocated = true;
+        } else {
+          gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, columns, rows, gl.RGBA, gl.UNSIGNED_BYTE, data);
+        }
         gl.clearColor(0, 0, 0, 0);
         gl.clear(gl.COLOR_BUFFER_BIT);
         gl.drawArrays(gl.TRIANGLES, 0, 3);
@@ -353,6 +417,7 @@ void main() {
   }
 
   function create2DRenderer(canvas, columns, rows) {
+    if (!canvas || typeof canvas.getContext !== 'function') return null;
     const ctx = canvas.getContext('2d');
     if (!ctx) return null;
     const data = new Uint8Array(columns * rows * 4);
@@ -434,8 +499,10 @@ void main() {
     return {
       invalidate() { stale = true; },
       busy: () => waves.active() || glowing,
-      needsDraw(now, still) {
-        return stale || waves.active() || glowing || tickAt(now, still) !== lastTick;
+      needsDraw(now, still, idleAlpha) {
+        if (stale || waves.active() || glowing) return true;
+        if (typeof idleAlpha === 'number' && idleAlpha <= 0) return false;
+        return tickAt(now, still) !== lastTick;
       },
       draw(now, palette, still) {
         if (!renderer || columns <= 0 || rows <= 0) return;
@@ -447,30 +514,60 @@ void main() {
             }
           }
         }
-        const drift = Math.floor(((still ? 0 : now / 1000) * RIPPLE.cloudDrift) / cellWidth);
-        for (const abs of cloudColumns.keys()) if (abs < drift) cloudColumns.delete(abs);
         const decay = Math.exp(-Math.min(Math.max(0, (now - lastDraw) / 1000), 0.1) / RIPPLE.glowDecay);
-        const idleAlpha = palette.dark ? RIPPLE.idleAlphaDark : RIPPLE.idleAlphaLight;
+        const idleAlpha = typeof palette.idleAlpha === 'number'
+          ? Math.max(0, palette.idleAlpha)
+          : (palette.dark ? RIPPLE.idleAlphaDark : RIPPLE.idleAlphaLight);
         const { data } = renderer;
 
         let brightest = 0;
-        for (let column = 0; column < columns; column++) {
-          const clouds = cloudColumn(column + drift);
-          for (let row = 0; row < rows; row++) {
-            const cell = row * columns + column;
-            const strength = Math.tanh(RIPPLE.waveGain * Math.abs(waves.height[cell]));
-            const shown = Math.max(glow[cell] * decay, strength);
+        if (idleAlpha <= 0) {
+          for (let cell = 0; cell < cells; cell++) {
+            const h = waves.height[cell];
+            const absH = h < 0 ? -h : h;
+            const prevGlow = glow[cell];
+            const at = cell * 4;
+            if (absH < 0.0025 && prevGlow === 0) {
+              data[at + 1] = 0;
+              data[at + 2] = 0;
+              continue;
+            }
+            const strength = Math.tanh(RIPPLE.waveGain * absH);
+            const shown = Math.max(prevGlow * decay, strength);
             const lit = shown < 0.01 ? 0 : shown;
             glow[cell] = lit;
-            let alpha = idleAlpha * clouds[row];
             if (lit > 0) {
-              brightest = Math.max(brightest, lit);
-              alpha = Math.min(1, alpha + patch[cell] * (lit * RIPPLE.glowAlpha + strength * RIPPLE.waveAlpha));
+              if (lit > brightest) brightest = lit;
+              const alpha = Math.min(1, patch[cell] * (lit * RIPPLE.glowAlpha + strength * RIPPLE.waveAlpha));
+              data[at] = glyphs[cell];
+              data[at + 1] = alpha < INVISIBLE_ALPHA ? 0 : Math.round(alpha * 255);
+              data[at + 2] = Math.round(strength * 255);
+            } else {
+              data[at + 1] = 0;
+              data[at + 2] = 0;
             }
-            const at = cell * 4;
-            data[at] = glyphs[cell];
-            data[at + 1] = alpha < INVISIBLE_ALPHA ? 0 : Math.round(alpha * 255);
-            data[at + 2] = lit > 0 ? Math.round(strength * 255) : 0;
+          }
+        } else {
+          const drift = Math.floor(((still ? 0 : now / 1000) * RIPPLE.cloudDrift) / cellWidth);
+          for (const abs of cloudColumns.keys()) if (abs < drift) cloudColumns.delete(abs);
+          for (let column = 0; column < columns; column++) {
+            const clouds = cloudColumn(column + drift);
+            for (let row = 0; row < rows; row++) {
+              const cell = row * columns + column;
+              const strength = Math.tanh(RIPPLE.waveGain * Math.abs(waves.height[cell]));
+              const shown = Math.max(glow[cell] * decay, strength);
+              const lit = shown < 0.01 ? 0 : shown;
+              glow[cell] = lit;
+              let alpha = idleAlpha * clouds[row];
+              if (lit > 0) {
+                brightest = Math.max(brightest, lit);
+                alpha = Math.min(1, alpha + patch[cell] * (lit * RIPPLE.glowAlpha + strength * RIPPLE.waveAlpha));
+              }
+              const at = cell * 4;
+              data[at] = glyphs[cell];
+              data[at + 1] = alpha < INVISIBLE_ALPHA ? 0 : Math.round(alpha * 255);
+              data[at + 2] = lit > 0 ? Math.round(strength * 255) : 0;
+            }
           }
         }
         renderer.draw(palette, canvas.width / (columns * cellWidth));
