@@ -1,6 +1,6 @@
 {
   "name": "agy-claude-style-focus",
-  "version": "2.5.0",
+  "version": "2.6.0",
   "description": "AGY Claude Style (Focus & Cost Guard Edition) — Deep focus mode, sprint timer, starlight meteor ride for Clawd, dual context/quota ring, and token cost guard for Google Antigravity.",
   "private": true,
   "scripts": {

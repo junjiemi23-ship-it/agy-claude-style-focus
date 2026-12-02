@@ -8,6 +8,7 @@ const {
   readCrabSignboardState,
   countCrabSignboardSession,
   chooseCrabSignboard,
+  pickNextQuoteIndex,
   signboardReactionForKind,
 } = require('../focus-core.js');
 
@@ -26,6 +27,21 @@ function choose({ state, ...options } = {}) {
     ...options,
   });
 }
+
+test('tickle picker uses all other quotes without immediate repeats', () => {
+  assert.equal(pickNextQuoteIndex(0, 0), -1);
+  assert.equal(pickNextQuoteIndex(1, 0), 0);
+  assert.equal(pickNextQuoteIndex(21, -1, () => 0.999), 20);
+  let last = 0;
+  for (let i = 0; i < 100; i++) {
+    const next = pickNextQuoteIndex(21, last, () => (i % 20) / 20);
+    assert.notEqual(next, last);
+    assert.ok(next >= 0 && next < 21);
+    last = next;
+  }
+  const other = Array.from({ length: 20 }, (_, i) => pickNextQuoteIndex(21, 7, () => (i + 0.5) / 20));
+  assert.deepEqual(other, Array.from({ length: 21 }, (_, i) => i).filter((i) => i !== 7));
+});
 
 test('normalizes legacy configuration and malformed signboard storage', () => {
   for (const mode of ['auto', 'care', 'off']) {

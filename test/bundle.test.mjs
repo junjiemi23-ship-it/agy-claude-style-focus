@@ -284,6 +284,7 @@ test('inject expression mounts and REMOVE_EXPRESSION cleanly tears down on simul
 
   const timers = new Set();
   const mediaListeners = new Set();
+  const resizeObservers = new Set();
   const systemColorScheme = {
     matches: false,
     addEventListener(event, listener) {
@@ -303,7 +304,11 @@ test('inject expression mounts and REMOVE_EXPRESSION cleanly tears down on simul
     getComputedStyle: () => ({ getPropertyValue: () => '' }),
     matchMedia: (query) => query === '(prefers-color-scheme: light)' ? systemColorScheme : { matches: false },
     MutationObserver: class { observe() {} disconnect() {} },
-    ResizeObserver: class { observe() {} disconnect() {} },
+    ResizeObserver: class {
+      constructor(callback) { this.callback = callback; this.targets = new Set(); }
+      observe(target) { this.targets.add(target); resizeObservers.add(this); }
+      disconnect() { this.targets.clear(); resizeObservers.delete(this); }
+    },
     requestAnimationFrame: () => 1,
     cancelAnimationFrame: () => {},
     setTimeout: (fn, ms) => { const id = setTimeout(fn, ms); timers.add(id); return id; },
@@ -382,18 +387,33 @@ test('inject expression mounts and REMOVE_EXPRESSION cleanly tears down on simul
     sandbox.window.__agClaudeStyle.refreshConfig({});
     assert.equal(effortPop.hasAttribute('data-effort-crystal'), false);
 
-    // Fixed palettes override the host scheme while Claude follows it.
+    // Fixed palettes override the host scheme while Claude and Auto follow it.
     body.className = 'theme-light';
     sandbox.window.__agClaudeStyle.refreshConfig({ palette: 'warm' });
     assert.equal(effortPop.getAttribute('data-effort-theme'), 'dark');
+    sandbox.window.__agClaudeStyle.refreshConfig({ palette: 'midnight' });
+    assert.equal(html.getAttribute('data-ag-cs-color-scheme'), 'dark');
+    sandbox.window.__agClaudeStyle.refreshConfig({ palette: 'sepia' });
+    assert.equal(html.getAttribute('data-ag-cs-color-scheme'), 'light');
+    assert.equal(effortPop.getAttribute('data-effort-theme'), 'light');
+    sandbox.window.__agClaudeStyle.refreshConfig({ palette: 'sage' });
+    assert.equal(html.getAttribute('data-ag-cs-color-scheme'), 'light');
     sandbox.window.__agClaudeStyle.refreshConfig({ palette: 'claude' });
     assert.equal(effortPop.getAttribute('data-effort-theme'), 'light');
     assert.equal(effortPop.getAttribute('data-perf-theme'), 'light');
 
-    // System mode reacts to OS preference changes independently of the host class.
+    // Auto mode follows explicit host light/dark class first, and falls back to OS preference when host has no theme class.
+    sandbox.window.__agClaudeStyle.refreshConfig({ palette: 'auto' });
+    assert.equal(html.getAttribute('data-ag-cs-palette'), 'alabaster');
+    assert.equal(html.getAttribute('data-ag-cs-color-scheme'), 'light');
+    assert.equal(effortPop.getAttribute('data-effort-theme'), 'light');
+    body.className = 'theme-dark';
     sandbox.window.__agClaudeStyle.refreshConfig({ palette: 'auto' });
     assert.equal(html.getAttribute('data-ag-cs-palette'), 'obsidian');
     assert.equal(effortPop.getAttribute('data-effort-theme'), 'dark');
+    body.className = '';
+    sandbox.window.__agClaudeStyle.refreshConfig({ palette: 'auto' });
+    assert.equal(html.getAttribute('data-ag-cs-palette'), 'obsidian');
     assert.equal(mediaListeners.size, 1);
     systemColorScheme.matches = true;
     for (const listener of mediaListeners) listener();
@@ -401,6 +421,7 @@ test('inject expression mounts and REMOVE_EXPRESSION cleanly tears down on simul
     assert.equal(html.getAttribute('data-ag-cs-color-scheme'), 'light');
     assert.equal(effortPop.getAttribute('data-effort-theme'), 'light');
     assert.equal(sandbox.window.__agClaudeStyle.getState().cfg.palette, 'auto');
+    systemColorScheme.matches = false;
     body.className = 'theme-dark';
 
     // Switch Effort Slider to ChatGPT (Codex) style via settings refresh
@@ -491,7 +512,8 @@ test('inject expression mounts and REMOVE_EXPRESSION cleanly tears down on simul
     const settingKeys = new Set(
       appearancePanel.querySelectorAll('#ag-cs-settings-sec button').map((b) => b.getAttribute('data-ag-cs-key'))
     );
-    assert.equal(settingKeys.size, 29);
+    assert.equal(settingKeys.size, 30);
+    assert.ok(settingKeys.has('cornerApiChip'));
     for (const expectedKey of [
       'language',
       'homeLayout',
@@ -533,7 +555,18 @@ test('inject expression mounts and REMOVE_EXPRESSION cleanly tears down on simul
       .querySelectorAll('#ag-cs-settings-sec button')
       .filter((button) => button.getAttribute('data-ag-cs-key') === 'palette')
       .map((button) => button.textContent);
-    assert.deepEqual(getPaletteNames(), ['深空黑曜', '暖炭玄岩', '白昼冷晶', '暖白画册', '跟随系统', 'Claude', '跟随宿主']);
+    assert.deepEqual(getPaletteNames(), [
+      '深空黑曜',
+      '暖炭玄岩',
+      '深海夜蓝',
+      '白昼冷晶',
+      '暖白画册',
+      '护眼米黄',
+      '豆沙绿',
+      '跟随系统',
+      'Claude',
+      '跟随宿主',
+    ]);
     const getLangBtns = () =>
       appearancePanel
         .querySelectorAll('#ag-cs-settings-sec button')
@@ -568,7 +601,18 @@ test('inject expression mounts and REMOVE_EXPRESSION cleanly tears down on simul
     checkLangSwitch('zh-TW', '外觀', '介面語言', '概覽', '描述任務或提出問題', '模型配額');
     checkLangSwitch('yue', '外觀', '介面語言', '概覽', '寫低你想做嘅任務或者問題', '模型配額');
     checkLangSwitch('en', 'Appearance', 'Interface Language', 'Overview', 'How can I help you today?', 'Quotas');
-    assert.deepEqual(getPaletteNames(), ['Obsidian', 'Warm Charcoal', 'Crystal', 'Alabaster', 'Follow System', 'Claude', 'Follow Antigravity']);
+    assert.deepEqual(getPaletteNames(), [
+      'Obsidian',
+      'Warm Charcoal',
+      'Midnight',
+      'Crystal',
+      'Alabaster',
+      'Sepia',
+      'Sage',
+      'Follow System',
+      'Claude',
+      'Follow Antigravity',
+    ]);
     assert.equal(html.hasAttribute('data-ag-cs-cjk'), false);
     checkLangSwitch('ja', '外観', '表示言語', '概要', 'タスクの説明や質問を入力してください', 'クォータ');
     assert.equal(html.getAttribute('data-ag-cs-cjk'), '1');
@@ -782,6 +826,59 @@ test('inject expression mounts and REMOVE_EXPRESSION cleanly tears down on simul
       runtime.refreshConfig(cdp.DEFAULT_CONFIG);
     });
 
+    await t.test('corner API capsule honors home, viewport, composer clearance, focus and Appearance settings', () => {
+      const selector = '.ag-cs-corner-api-chip';
+      const runtime = sandbox.window.__agClaudeStyle;
+      assert.equal(cdp.DEFAULT_CONFIG.cornerApiChip, true);
+      assert.equal(cdp.CONFIG_VALIDATORS.cornerApiChip, 'boolean');
+      sandbox.innerWidth = 1440;
+      runtime.refreshConfig(cdp.DEFAULT_CONFIG);
+      assert.equal(body.querySelector(selector), null);
+
+      const conversation = makeNode('div', { attrs: { 'data-testid': 'conversation-view' } });
+      home.removeChild(inputBox);
+      conversation.appendChild(inputBox);
+      body.appendChild(conversation);
+      let composerRight = 1100;
+      const measure = card.getBoundingClientRect.bind(card);
+      card.getBoundingClientRect = () => ({ ...measure(), right: composerRight });
+      runtime.refreshConfig(cdp.DEFAULT_CONFIG);
+      const chip = body.querySelector(selector);
+      assert.equal(chip?.tagName, 'BUTTON');
+      assert.equal(chip.hasAttribute('data-ag-cs-crowded'), false);
+      const clearance = [...resizeObservers].find((observer) => observer.targets.has(card) && observer.targets.has(conversation));
+      assert.ok(clearance);
+      composerRight = 1231;
+      clearance.callback();
+      assert.equal(chip.getAttribute('data-ag-cs-crowded'), '1');
+      composerRight = 1230;
+      clearance.callback();
+      assert.equal(chip.hasAttribute('data-ag-cs-crowded'), false);
+
+      runtime.refreshConfig({ ...cdp.DEFAULT_CONFIG, focusMode: true });
+      assert.equal(body.querySelector(selector), null);
+      assert.equal(resizeObservers.has(clearance), false);
+      sandbox.innerWidth = 1280;
+      runtime.refreshConfig(cdp.DEFAULT_CONFIG);
+      assert.equal(body.querySelector(selector), null);
+      sandbox.innerWidth = 1440;
+      runtime.refreshConfig(cdp.DEFAULT_CONFIG);
+      assert.ok(body.querySelector(selector));
+
+      const toggle = appearancePanel.querySelector('[data-ag-cs-row="cornerApiChip"]');
+      assert.equal(toggle?.querySelector('[data-k="t"]')?.textContent, '右下角 API 账单微舱');
+      toggle.querySelector('button[data-ag-cs-val="false"]').dispatch('click');
+      assert.equal(runtime.getState().cfg.cornerApiChip, false);
+      runtime.refreshConfig(cdp.DEFAULT_CONFIG);
+      assert.equal(body.querySelector(selector), null);
+      toggle.querySelector('button[data-ag-cs-val="true"]').dispatch('click');
+      assert.equal(runtime.getState().cfg.cornerApiChip, true);
+      runtime.refreshConfig(cdp.DEFAULT_CONFIG);
+      assert.ok(body.querySelector(selector));
+      assert.match(cdp.readCss(), /@media \(max-width: 1280px\)\s*\{\s*\.ag-cs-corner-api-chip \{ display: none; \}/);
+      assert.match(cdp.readCss(), /\.ag-cs-corner-api-chip\[data-ag-cs-crowded="1"\]\s*\{ display: none; \}/);
+    });
+
     // Teardown must cleanly remove everything and restore host greeting text!
     const rem = vm.runInNewContext(cdp.REMOVE_EXPRESSION, sandbox);
     assert.ok(rem.removed >= 1);
@@ -797,6 +894,7 @@ test('inject expression mounts and REMOVE_EXPRESSION cleanly tears down on simul
     assert.equal(sandbox.globalThis.__agCsPerfAssets, undefined);
     assert.equal(sandbox.globalThis.__agCsCleanups, undefined);
     assert.equal(body.querySelector('.ag-cs-perf-backdrop'), null);
+    assert.equal(body.querySelector('.ag-cs-corner-api-chip'), null);
     assert.equal(h1.textContent, 'Welcome back, girl. Where should we pick up?');
     assert.equal(placeholder.hasAttribute('data-ag-cs-placeholder'), false);
     assert.equal(effortSpan.hasAttribute('data-ag-cs-effort'), false);
@@ -2173,7 +2271,7 @@ test('Clawd respects composer clearance and signboard controls', async () => {
   }
 });
 
-test('ring and popover stay live despite static trajectorySummaries and non-root child Fiber stores', async () => {
+test('ring, API capsule and popover stay live despite static trajectorySummaries and non-root child Fiber stores', async () => {
   const timers = new Set();
   const intervals = [];
   const makeEl = (tag, opts = {}) => {
@@ -2432,10 +2530,15 @@ test('ring and popover stay live despite static trajectorySummaries and non-root
   sandbox.globalThis = sandbox;
 
   try {
+    sandbox.innerWidth = 1440;
+    sandbox.innerHeight = 800;
     const res = vm.runInNewContext(cdp.buildInjectExpression({ ...cdp.DEFAULT_CONFIG, ringMode: 'context' }), sandbox);
     assert.equal(res.status, 'ok');
     await new Promise((r) => setTimeout(r, 40));
 
+    const chip = body.querySelector('.ag-cs-corner-api-chip');
+    assert.match(chip?.textContent, /本窗 ~\$0\.01 · 累计 ~\$0\.01/);
+    assert.match(chip.title, /KV 缓存已省: ~\$0\.02/);
     const ringBtn = footer.querySelector('.ag-cs-context-ring');
     assert.ok(ringBtn);
     assert.equal(ringBtn.querySelector('span')?.textContent, '96%');
@@ -2501,8 +2604,20 @@ test('ring and popover stay live despite static trajectorySummaries and non-root
     const pop = body.querySelector('.ag-cs-ctx-popover');
     assert.ok(pop, 'Expected context popover to open on ring click');
     assert.ok(contextMarkup(pop).includes('25.0%'), 'Expected popover to refresh to 25.0% remaining');
+    assert.match(chip.textContent, /本窗 ~\$0\.22 · 累计 ~\$0\.22/);
+    chip.getBoundingClientRect = () => ({ left: 1310, top: 760, right: 1460, bottom: 786, width: 150, height: 26 });
+    chip.dispatch('click');
+    const chipPop = body.querySelector('.ag-cs-ctx-popover');
+    assert.ok(chipPop && chipPop !== pop);
+    assert.equal(parseFloat(chipPop.style.left), 1440 - chipPop.getBoundingClientRect().width - 8);
+    assert.match(contextMarkup(chipPop), /等价 API 费用 <strong>~\$0\.22/);
+    assert.match(contextMarkup(chipPop), /KV 缓存已省 <strong>~\$0\.69/);
+    chipPop.querySelector('[data-ctx-tab="turns"]').dispatch('click');
+    assert.match(contextMarkup(chipPop), /title="等价 API 费用">~\$0\.11/);
 
     vm.runInNewContext(cdp.REMOVE_EXPRESSION, sandbox);
+    assert.equal(body.querySelector('.ag-cs-corner-api-chip'), null);
+    assert.equal(body.querySelector('.ag-cs-ctx-popover'), null);
   } finally {
     for (const id of timers) clearTimeout(id);
   }
@@ -4393,7 +4508,7 @@ test('hudBottomBar triggers quota fetch in context mode, low-context triggers /c
     copyBtn.dispatch('click');
     await new Promise((r) => setTimeout(r, 30));
     assert.match(copiedText, /会话累计/);
-    assert.doesNotMatch(copiedText, /参考 API|费用/);
+    assert.match(copiedText, /等价 API 费用: ~\$0\.14 \| KV 缓存已省: ~\$0\.43/);
 
     // 4. Scoped /compact fills activeEd ONLY and leaves otherEd untouched
     const compactBtn = topBar.querySelector('[data-hud-compact-btn="1"]');
@@ -4636,14 +4751,14 @@ test('unmountRipple tolerates zero-size .agy-home (field=null) and copy honestly
     sandbox.window.__agClaudeStyle.refreshConfig({ ...cdp.DEFAULT_CONFIG, homeLayout: 'studio', homeRipple: true, ringMode: 'context' });
     assert.ok(home.querySelector('.ag-cs-ripple-host'));
 
-    // 2. Statistics remain available without pricing UI.
+    // 2. The popover shows the reference cost and still offers telemetry copying.
     const ringBtn = footer.querySelector('.ag-cs-context-ring');
     ringBtn.dispatch('click');
     await new Promise((r) => setTimeout(r, 40));
     const pop = body.querySelector('.ag-cs-ctx-popover');
     assert.ok(pop);
     assert.doesNotMatch(contextMarkup(pop), /部分参考|Ref\. API|ag-cs-ctx-cost/);
-    assert.doesNotMatch(contextMarkup(pop), /~\$/);
+    assert.match(contextMarkup(pop), /等价 API 费用 <strong>~\$0\.23/);
 
     // Copy failure/success feedback remains, while the export action is absent.
     assert.equal(pop.querySelector('button[data-ctx-act="export"]'), null);

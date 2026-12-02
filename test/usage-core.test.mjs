@@ -14,6 +14,73 @@ test('formatCompactTokens matches expected units and rounding', () => {
   assert.equal(usageCore.formatCompactTokens(2500000000), '2.5B');
 });
 
+test('matches reference pricing tiers in order, including real Gemini display names', () => {
+  const cases = [
+    ['Claude Opus 5.5 (Medium)', 'claude-opus', 5, 0.5, 6.25, 25],
+    ['claude-SONNET-5', 'claude-sonnet', 3, 0.3, 3.75, 15],
+    ['Claude Haiku', 'claude-haiku', 1, 0.1, 1.25, 5],
+    ['Gemini 4 Carbon (High)', 'gemini-flagship', 2.5, 0.25, 2.5, 15],
+    ['Gemini 4 Argon (Medium)', 'gemini-flagship', 2.5, 0.25, 2.5, 15],
+    ['Gemini Ultra', 'gemini-flagship', 2.5, 0.25, 2.5, 15],
+    ['Gemini 4 Hydrogen', 'gemini-pro', 1.25, 0.125, 1.25, 10],
+    ['Gemini 3.8 Pro', 'gemini-pro', 1.25, 0.125, 1.25, 10],
+    ['Gemini Flash-Lite', 'lite', 0.1, 0.01, 0.1, 0.4],
+    ['GPT-5-mini', 'lite', 0.1, 0.01, 0.1, 0.4],
+    ['GPT-5-nano', 'lite', 0.1, 0.01, 0.1, 0.4],
+    ['Gemini 4 Neon (Medium)', 'gemini-flash', 0.3, 0.03, 0.3, 2.5],
+    ['Gemini 3.8 Flash (High)', 'gemini-flash', 0.3, 0.03, 0.3, 2.5],
+    ['Gemini Pro Flash', 'gemini-flash', 0.3, 0.03, 0.3, 2.5],
+    ['GPT-5', 'openai-flagship', 2.5, 0.25, 2.5, 10],
+    ['o3', 'openai-flagship', 2.5, 0.25, 2.5, 10],
+    ['unrecognized', 'default', 1.25, 0.125, 1.25, 10],
+  ];
+  for (const [model, tier, input, cacheRead, cacheWrite, output] of cases) {
+    const fallback = tier === 'default' ? { estimated: true } : {};
+    assert.deepEqual(usageCore.resolveModelApiPricing(model), { tier, input, cacheRead, cacheWrite, output, ...fallback }, model);
+  }
+});
+
+test('prices all four token types and formats estimates in USD', () => {
+  const carbon = usageCore.computeTokenCostUsd({ input: 100000, cacheRead: 1000000, output: 20000 }, 'Gemini 4 Carbon (High)');
+  assert.deepEqual(carbon, { costUsd: 0.8, cacheSavedUsd: 2.25, tier: 'gemini-flagship', estimated: false });
+  assert.deepEqual(usageCore.computeTokenCostUsd({ inputTokens: -2, cacheReadTokens: Infinity, cacheWriteTokens: 1000000, outputTokens: NaN }, 'Claude Opus'),
+    { costUsd: 6.25, cacheSavedUsd: 0, tier: 'claude-opus', estimated: false });
+  assert.equal(usageCore.computeTokenCostUsd({ output: 1000000 }, 'unknown').estimated, true);
+  for (const [value, text] of [[0, '$0.00'], [0.003, '<$0.01'], [0.8, '~$0.80'], [2.25, '~$2.25'], [128.64, '~$128.6'], [1234.3, '~$1,234']]) {
+    assert.equal(usageCore.formatCompactUsd(value), text);
+  }
+  assert.equal(usageCore.formatCompactUsd(1.42, { approx: false }), '$1.42');
+});
+
+test('active costs follow each call model across mixed-model turns, step fallback, and the report', () => {
+  const step = (kind, value = {}, metadata) => ({ status: 3, step: { case: kind, value }, metadata });
+  const info = usageCore.analyzeActiveConversation({
+    steps: [
+      step('userInput', { query: 'Start' }), step('plannerResponse'), step('plannerResponse'),
+      step('userInput', { query: 'Next' }), step('plannerResponse'),
+    ],
+    generatorMetadata: [
+      { stepIndices: [1], metadata: { value: { modelDisplayName: 'Gemini 4 Carbon', usage: { cacheReadTokens: '1000000' } } } },
+      { stepIndices: [2], metadata: { value: { modelDisplayName: 'Claude Opus', usage: { cacheWriteTokens: '1000000' } } } },
+      { stepIndices: [4], metadata: { value: { modelDisplayName: 'Gemini 3.8 Flash', usage: { inputTokens: '1000000' } } } },
+    ],
+  });
+  assert.deepEqual(info.callList.map((call) => call.costUsd), [0.25, 6.25, 0.3]);
+  assert.deepEqual(info.turnDetails.map((turn) => turn.costUsd), [6.5, 0.3]);
+  assert.deepEqual(info.turnDetails.map((turn) => turn.cacheSavedUsd), [2.25, 0]);
+  assert.equal(info.costUsd, 6.8);
+  assert.equal(info.cacheSavedUsd, 2.25);
+  const fallback = usageCore.analyzeActiveConversation({ steps: [
+    step('userInput', { query: 'Next' }), step('plannerResponse', {}, {
+      modelInfo: { modelName: 'Gemini 3.8 Flash' }, modelUsage: { inputTokens: '1000000' },
+    }),
+  ] });
+  assert.equal(fallback.costUsd, 0.3);
+  assert.equal(fallback.turnDetails[0].costUsd, 0.3);
+  assert.match(usageCore.buildTelemetryReport(info, null, null, null, 'en'), /Equivalent API cost: ~\$6\.80 \| Saved via KV cache: ~\$2\.25/);
+  assert.match(usageCore.buildTelemetryReport(info, null, null, null, 'zh-CN'), /等价 API 费用: ~\$6\.80 \| KV 缓存已省: ~\$2\.25/);
+});
+
 test('formatHomeHour formats AM/PM in zh and en', () => {
   assert.equal(usageCore.formatHomeHour(0, true), '上午 12 点');
   assert.equal(usageCore.formatHomeHour(12, true), '下午 12 点');
@@ -126,11 +193,17 @@ test('aggregateUsageRollup excludes subagents from sessions, filters ranges, and
   assert.equal(all.peakHour, '下午 3 点');
   assert.equal(all.model, 'Gemini 4 Argon');
   assert.match(all.funBook, /《道德经》/);
+  assert.equal(all.costUsd, 0.1625);
+  assert.equal(all.cacheSavedUsd, 0.0675);
+  assert.equal(all.models.find((model) => model.id === 'Claude Opus').costUsd, 0.05);
+  assert.equal(all.models.find((model) => model.id === 'Gemini 4 Argon').cacheSavedUsd, 0.0675);
 
   const seven = usageCore.aggregateUsageRollup(records, '7d', 0.0, true, now);
   assert.equal(seven.sessions, 1);
   assert.equal(seven.calls, 3);
   assert.equal(seven.tokens, 42000);
+  assert.equal(seven.costUsd, 0.0625);
+  assert.equal(seven.cacheSavedUsd, 0.0675);
   assert.equal(seven.activeDays, 1);
 
   const thirty = usageCore.aggregateUsageRollup(records, '30d', 0.0, false, now);

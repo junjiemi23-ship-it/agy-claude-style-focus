@@ -44,7 +44,7 @@ namespace AgyClaudeStyle
             string manifestPath = Path.Combine(baseDir, "manifest.json");
             Dictionary<string, object> raw = MiniJson.ParseObject(File.ReadAllText(manifestPath, Encoding.UTF8));
             PluginManifest m = new PluginManifest();
-            m.Version = GetString(raw, "version", "2.5.0");
+            m.Version = GetString(raw, "version", "2.6.0");
             m.StyleId = GetString(raw, "styleId", "ag-claude-style-css");
             m.SettingBinding = GetString(raw, "settingBinding", "__agClaudeStyleSetting");
             m.RemoveExpression = GetString(raw, "removeExpression", "");
@@ -435,6 +435,28 @@ namespace AgyClaudeStyle
             return null;
         }
 
+        private static bool IsInjectablePageUrl(string pageUrl)
+        {
+            if (string.IsNullOrEmpty(pageUrl)) return true;
+            if (pageUrl.StartsWith("devtools://", StringComparison.OrdinalIgnoreCase) ||
+                pageUrl.StartsWith("data:", StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+            if (pageUrl.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+                pageUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+            {
+                Uri uri;
+                if (!Uri.TryCreate(pageUrl, UriKind.Absolute, out uri)) return false;
+                string host = uri.Host ?? "";
+                return string.Equals(host, "127.0.0.1", StringComparison.OrdinalIgnoreCase) ||
+                       string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase) ||
+                       string.Equals(host, "::1", StringComparison.OrdinalIgnoreCase) ||
+                       string.Equals(host, "[::1]", StringComparison.OrdinalIgnoreCase);
+            }
+            return true;
+        }
+
         public static async Task<List<CdpPageInfo>> ListPagesAsync(int port)
         {
             string url = string.Format("http://127.0.0.1:{0}/json/list", port);
@@ -448,13 +470,10 @@ namespace AgyClaudeStyle
                 string type = GetStr(t, "type");
                 string wsUrl = GetStr(t, "webSocketDebuggerUrl");
                 string pageUrl = GetStr(t, "url") ?? "";
-                bool isPage = type == "page";
+                bool isPage = type == "page" && IsInjectablePageUrl(pageUrl);
                 bool isSwarmSidecar = type == "iframe" &&
                     pageUrl.StartsWith("plugin://swarm--", StringComparison.OrdinalIgnoreCase);
-                if ((isPage || isSwarmSidecar) &&
-                    !string.IsNullOrEmpty(wsUrl) &&
-                    !pageUrl.StartsWith("devtools://", StringComparison.OrdinalIgnoreCase) &&
-                    !pageUrl.StartsWith("data:", StringComparison.OrdinalIgnoreCase))
+                if ((isPage || isSwarmSidecar) && !string.IsNullOrEmpty(wsUrl))
                 {
                     CdpPageInfo info = new CdpPageInfo();
                     info.Id = GetStr(t, "id") ?? wsUrl;

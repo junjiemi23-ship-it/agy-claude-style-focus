@@ -54,7 +54,7 @@ final class PluginManifest {
         let manifestPath = (baseDir as NSString).appendingPathComponent("manifest.json")
         let text = try String(contentsOfFile: manifestPath, encoding: .utf8)
         let raw = try MiniJson.parseObject(text)
-        let version = raw["version"]?.stringValue ?? "2.5.0"
+        let version = raw["version"]?.stringValue ?? "2.6.0"
         let styleId = raw["styleId"]?.stringValue ?? "ag-claude-style-css"
         let settingBinding = raw["settingBinding"]?.stringValue ?? "__agClaudeStyleSetting"
         let removeExpression = raw["removeExpression"]?.stringValue ?? ""
@@ -422,7 +422,12 @@ enum CdpHelper {
             let wsUrl = t["webSocketDebuggerUrl"]?.stringValue ?? ""
             let pageUrl = t["url"]?.stringValue ?? ""
             let lowerUrl = pageUrl.lowercased()
-            let isPage = type == "page"
+            let isHttp = lowerUrl.hasPrefix("http://") || lowerUrl.hasPrefix("https://")
+            let isLoopbackHttp = !isHttp || {
+                guard let host = URL(string: pageUrl)?.host?.lowercased() else { return false }
+                return host == "127.0.0.1" || host == "localhost" || host == "::1" || host == "[::1]"
+            }()
+            let isPage = type == "page" && isLoopbackHttp
             let isSwarmSidecar = type == "iframe" && lowerUrl.hasPrefix("plugin://swarm--")
             if (isPage || isSwarmSidecar) && !wsUrl.isEmpty && !lowerUrl.hasPrefix("devtools://") && !lowerUrl.hasPrefix("data:") {
                 let id = t["id"]?.stringValue ?? wsUrl

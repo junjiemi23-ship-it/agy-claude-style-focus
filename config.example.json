@@ -1,6 +1,6 @@
 {
   "language": "zh-CN",
-  "palette": "obsidian",
+  "palette": "auto",
   "homeLayout": "studio",
   "homeRipple": true,
   "chatRipple": true,
@@ -9,6 +9,7 @@
   "crabSignboard": "auto",
   "logoInk": "accent",
   "inlineStats": true,
+  "cornerApiChip": true,
   "ringMode": "dual",
   "turnBadges": true,
   "focusMode": false,

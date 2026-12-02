@@ -153,8 +153,11 @@
     ],
     optObsidian: ['深空黑曜', '深空黑曜', '深空黑曜', 'Obsidian', 'オブシディアン'],
     optPaletteWarm: ['暖炭玄岩', '暖炭玄岩', '暖炭玄岩', 'Warm Charcoal', 'ウォームチャコール'],
+    optPaletteMidnight: ['深海夜蓝', '深海夜藍', '深海夜藍', 'Midnight', 'ミッドナイト'],
     optPaletteCrystal: ['白昼冷晶', '白晝冷晶', '白晝冷晶', 'Crystal', 'クリスタル'],
     optPaletteAlabaster: ['暖白画册', '暖白畫冊', '暖白畫冊', 'Alabaster', 'アラバスター'],
+    optPaletteSepia: ['护眼米黄', '護眼米黃', '護眼米黃', 'Sepia', 'セピア'],
+    optPaletteSage: ['豆沙绿', '豆沙綠', '豆沙綠', 'Sage', 'セージ'],
     optPaletteAuto: ['跟随系统', '跟隨系統', '跟隨系統', 'Follow System', 'システム連動'],
     optHost: ['跟随宿主', '跟隨宿主', '跟隨宿主', 'Follow Antigravity', 'ホスト連動'],
     setLogoInkTitle: ['Antigravity Logo 着色', 'Antigravity Logo 著色', 'Antigravity Logo 顏色', 'Logo Color', 'ロゴカラー'],
@@ -414,15 +417,47 @@
     setHudRimDesc: ['沿输入框底边/四周渲染实时上下文占比进度边线。', '沿輸入框底邊/四周渲染即時上下文佔比進度邊線。', '沿輸入框邊線顯示即時上下文用量進度。', 'Render context usage rim progress around composer.', '入力欄の枠線に沿ってリアルタイム使用率を表示します。'],
     setHudChipTitle: ['底栏剩余容量胶囊', '底列剩餘容量膠囊', '底欄剩餘容量膠囊', 'Footer Remaining Chip', 'フッター残量チップ'],
     setHudChipDesc: ['在输入框工具栏显示剩余可用容量与配额胶囊按钮。', '在輸入框工具列顯示剩餘可用容量與配額膠囊按鈕。', '喺輸入框工具列顯示剩低容量同配額膠囊掣。', 'Show remaining context/quota chip in composer footer.', 'フッターツールバーに残り容量・クォータのチップを表示します。'],
+    setCornerApiChipTitle: ['右下角 API 账单微舱', '右下角 API 帳單膠囊', '右下角 API 帳單膠囊', 'Corner API Cost Capsule', '右下の API 換算額カプセル'],
+    setCornerApiChipDesc: ['在宽屏对话右下角显示本窗与累计等价 API 金额。', '在寬螢幕對話右下角顯示本對話及累計等值 API 金額。', '闊視窗右下角顯示今次對話同總計嘅等值 API 金額。', 'Show equivalent API costs for the current chat and all recorded usage in wide windows.', '幅の広い会話画面の右下に、現在の会話と全履歴の API 換算額を表示します。'],
+    apiCost: ['等价 API 费用', '等值 API 費用', '等值 API 費用', 'Equivalent API cost', 'API 換算額'],
+    apiCacheSaved: ['KV 缓存已省', 'KV 快取已省', 'KV 快取慳咗', 'Saved via KV cache', 'KV キャッシュによる節約額'],
+    apiPriceNote: ['按内置的公开 API 参考单价估算。', '按內建的公開 API 參考單價估算。', '按內置嘅公開 API 參考價估算。', 'Estimated using built-in public API reference rates.', '内蔵の公開 API 参考単価で試算しています。'],
+    apiThisChat: ['本窗', '本對話', '今次對話', 'Chat', 'この会話'],
+    apiAllChats: ['累计', '累計', '總計', 'Total', '累計'],
     setHudCompactTitle: ['HUD 紧凑显示模式', 'HUD 緊湊顯示模式', 'HUD 緊湊顯示模式', 'Compact HUD Mode', 'コンパクト HUD モード'],
     setHudCompactDesc: ['缩小环绕 HUD 与底栏胶囊字体边距，节省垂直空间。', '縮小環繞 HUD 與底列膠囊字體邊距，節省垂直空間。', '縮細環繞 HUD 同底欄膠囊字體邊距，慳返垂直位。', 'Use compact padding and condensed typography for Token HUD.', 'Token HUD の余白とフォントを詰めて省スペース化します。'],
   };
+
+  const CRAB_QUOTES = [
+    ["子曰：学而时习之，顺手把测试跑一次。","子曰：學而時習之，順手把測試跑一遍。","子曰：學而時習之，順手跑埋單測先啦。","Confucius says: review what you have learned. Your test suite would also appreciate a visit.","子曰く「学びて時にこれを習う。ついでにテストも回すべし」"],
+    ["逝者如斯夫！Token 不舍昼夜。","逝者如斯夫！Token 不捨晝夜。","子喺河邊歎氣：啲 Token 真係日夜咁流。","Confucius watched a river run all night. We have since invented an API that does the same thing to tokens.","子、川のほとりに立ちて曰く「トークンの流れは昼夜をおかず」"],
+    ["三人行，必有一人知道为什么这里不能删。","三人行，必有一人知道這行為何不能刪。","三人行，總有一個知點解呢行唔郁得。","Among three engineers walks one who knows why that line cannot be deleted.","三人行けば、あの一行を消せない理由を知る者が一人はいる。"],
+    ["知之为知之，不知就把报错原文贴上来。","知之為知之，不知就把錯誤訊息原文貼上來。","知就知，唔知就貼成段 error 出嚟先。","True wisdom is knowing what you know and pasting the actual stack trace for the rest.","知るを知るとし、知らざるはエラーログをそのまま貼る。"],
+    ["己所不欲，勿施于人。比如周五下午的数据库迁移。","己所不欲，勿施於人。譬如週五下午的資料庫遷移。","己所不欲，勿施於人。好似禮拜五下晝郁資料庫咁。","Do unto others as you would have them do unto you. Schedule the database migration for Monday.","己の欲せざる所は人に施すなかれ。金曜夕方のDB移行は月曜に。"],
+    ["垂死病中惊坐起，想起单测没跑齐。","垂死病中驚坐起，想起單元測試漏跑一題。","瞓到一半彈起身，醒起單測未跑晒。","Once upon a midnight dreary, one forgotten test made me considerably less weary.","真夜中に　布団を跳ねて　テスト漏れ。"],
+    ["山重水复疑无路，清掉缓存又一村。","山重水複疑無路，清掉快取又一村。","山窮水盡以為冇行頭，清一清快取又有路。","Two roads diverged in a wood. Clearing the cache made one of them work.","道に迷うも、キャッシュを消せば道ひらく。"],
+    ["众里寻 Bug 千百度，蓦然回首，漏了一个右括号。","眾裡尋 Bug 千百度，驀然回首，漏了一個右括號。","搵個 Bug 搵足成晚，擰轉頭先見到爭個右括號。","For want of a closing bracket, the build was lost. For want of a useful error, so was my afternoon.","千度探して振り返れば、足りぬは閉じ括弧ひとつ。"],
+    ["床前明月光，疑是显示器没关。","床前明月光，疑是螢幕沒關。","床前一片光，咦，個 mon 仲未熄。","Good night, sweet prince. And flights of little blinking LEDs sing thee to thy rest.","枕元の月明かりかと思えば、消し忘れたモニター。"],
+    ["问君能有几多愁？恰似流水线卡在最后一格。","問君能有幾多愁？恰似流水線卡在最後一關。","問君有幾愁？條 pipeline 卡喺最後一格。","Hope is the thing with feathers that perches on the final CI job and stays there for forty minutes.","憂いとは、CI の最後の一段がいつまでも終わらぬこと。"],
+    ["蟹士比亚：重构，还是留着祖传代码，这是个问题。","蟹士比亞：重構，還是留著祖傳程式，這是個問題。","蟹士比亞：重構，定係由得堆祖傳 code 呢？","Crab-speare: To refactor, or not to refactor—that is the question.","シェイクスピ蟹「リファクタリングすべきか、せざるべきか。それが問題だ」"],
+    ["蟹卡尔：我编译通过，故我在。","蟹卡兒：我編譯成功，故我在。","蟹卡兒：我 compile 到，所以我存在。","René Descrabtes: I compile, therefore I am.","デカルト蟹「我コンパイルに通る、ゆえに我あり」"],
+    ["凝视报错日志太久，日志也会凝视你的发际线。","凝視錯誤日誌太久，日誌也會凝視你的髮際線。","你望住份 error log 太耐，佢都會望返你條髮線。","Stare into the error log long enough and the error log starts staring back at your hairline.","エラーログをのぞき込むとき、ログもまたこちらの生え際をのぞき込んでいる。"],
+    ["给本蟹一个好 Prompt，再给一份能复现的问题，本蟹就能撬动代码库。","給本蟹一份好提示詞，再給可重現的案例，本蟹就能撬動整個程式庫。","畀個好 Prompt 同重現步驟，本蟹就撬得郁成個 repo。","Give me a good prompt and a reproducible bug, and I shall move the repository.","良いプロンプトと再現手順をくれれば、わが蟹はリポジトリを動かしてみせよう。"],
+    ["计算机有两大难题：缓存失效、命名，以及越界一位。","電腦科學有兩大難題：快取失效、命名，還有差一位。","電腦有兩大難題：快取點失效、改名，同埋數多一格。","The two hard things in computer science: cache invalidation, naming, and off-by-one errors.","コンピューター科学の二大難題。キャッシュの無効化、命名、そしてオフバイワン。"],
+    ["代码和人，今天只要有一个能跑，工就算开起来了。","程式和人，今天有一個跑得動就算開工了。","人同啲 code，今日有一樣郁到就當開工。","If either the code or the developer can still run, the sprint remains on track.","コードか人間のどちらかがまだ走れるなら、今日のスプリントは順調。"],
+    ["别删那行注释！本蟹正用两只钳子夹着承重墙。","別刪那行註解！本蟹正用兩隻鉗子夾住承重牆。","唔好刪嗰行註解！我兩隻鉗頂住幅主力牆㗎！","Please do not remove the load-bearing comment. Both claws are already on the support beam.","そのコメントは消さないで。耐力壁を支える両ハサミがふさがってる。"],
+    ["重启把 Bug 修好了，本蟹已经开始怀疑是谁把它放进去的。","重開機就好了，本蟹開始懷疑是誰把 Bug 放進去的。","重開就冇事，本蟹想問頭先邊個擺個 Bug 入去。","The restart fixed it. Naturally I now have questions about what the restart was hiding.","再起動で直った。さて、さっきまで誰がバグを隠していたのか。"],
+    ["本蟹作证：刚才那个 Bug 是键盘先动的手。","本蟹作證：剛才那個 Bug 是鍵盤先動的手。","本蟹作證，頭先係鍵盤郁手先㗎。","As an eyewitness with two claws, I can testify that the keyboard started it.","蟹は見た。先に手を出したのはキーボードです。"],
+    ["对 AI 说「顺便修一下」，然后它送了本蟹一套新架构。","跟 AI 說「順手修一下」，它就送本蟹一套新架構。","同 AI 講「順手整埋啦」，轉頭佢送咗成套新架構畀我。","I asked AI to tidy one function. It has since appointed itself principal architect.","AI に「ついでに直して」と頼んだら、設計ごと納品された。"],
+    ["本蟹已经把「很快就好」写进估时，和其他幻想放在一起。","本蟹把「很快就好」寫進時程，跟其他幻想放在一起。","「好快搞掂」已經寫入工期，擺埋喺其他幻想嗰欄。","I filed “five-minute fix” under speculative fiction.","「五分で終わる修正」はSFの棚に入れました。"],
+  ];
 
   function getUiStrings(lang) {
     const out = {};
     for (const key in UI_TABLE) {
       out[key] = pick(lang, UI_TABLE[key]);
     }
+    out.crabQuotesPool = CRAB_QUOTES.map((row) => pick(lang, row));
     out.showMoreN = (n) =>
       lang === 'zh-CN'
         ? `再显示 ${n} 个`
@@ -2915,6 +2950,7 @@
 
   return {
     UI_TABLE,
+    CRAB_QUOTES,
     getUiStrings,
     DICT_ROWS,
     resolveLocaleBundle,

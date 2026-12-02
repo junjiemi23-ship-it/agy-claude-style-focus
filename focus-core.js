@@ -4,7 +4,18 @@
 })(typeof globalThis !== 'undefined' ? globalThis : window, function () {
   const SPRINT_OPTIONS = ['off', '25', '45'];
   const METEOR_OPTIONS = ['auto', 'manual', 'off'];
-  const PALETTE_OPTIONS = ['obsidian', 'warm', 'crystal', 'alabaster', 'auto', 'claude', 'host'];
+  const PALETTE_OPTIONS = [
+    'obsidian',
+    'warm',
+    'midnight',
+    'crystal',
+    'alabaster',
+    'sepia',
+    'sage',
+    'auto',
+    'claude',
+    'host',
+  ];
   const DEFAULT_FLIGHT_MS = 5600;
   const CELEBRATION_FLIGHT_MS = 6800;
   const AUTO_IDLE_QUIET_MS = 45000;
@@ -32,6 +43,15 @@
   function normalizeMeteorMode(val) {
     const s = String(val ?? 'auto').trim();
     return METEOR_OPTIONS.includes(s) ? s : 'auto';
+  }
+
+  function pickNextQuoteIndex(poolLength, lastIndex, rand = Math.random) {
+    if (!Number.isInteger(poolLength) || poolLength <= 0) return -1;
+    if (poolLength === 1) return 0;
+    const hasPrevious = Number.isInteger(lastIndex) && lastIndex >= 0 && lastIndex < poolLength;
+    const count = poolLength - Number(hasPrevious);
+    const draw = Math.max(0, Math.min(count - 1, Math.floor(rand() * count) || 0));
+    return hasPrevious && draw >= lastIndex ? draw + 1 : draw;
   }
 
   function normalizeCrabSignboardMode(value) {
@@ -679,6 +699,7 @@
     readCrabSignboardState,
     countCrabSignboardSession,
     chooseCrabSignboard,
+    pickNextQuoteIndex,
     signboardReactionForKind,
     formatClock,
     createSprintTimer,

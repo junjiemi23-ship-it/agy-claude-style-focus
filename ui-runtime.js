@@ -181,17 +181,27 @@
     if (!destroyed && cfg.palette === 'auto') applyRootAttrs();
   }
 
+  function prefersLightForAuto() {
+    const b = document.body?.classList;
+    const h = document.documentElement?.classList;
+    if (b?.contains('theme-light') || b?.contains('light-theme') || b?.contains('light')) return true;
+    if (h?.contains('theme-light') || h?.contains('light-theme') || h?.contains('light')) return true;
+    if (b?.contains('theme-dark') || b?.contains('dark') || b?.contains('dark-theme')) return false;
+    if (h?.contains('theme-dark') || h?.contains('dark') || h?.contains('dark-theme')) return false;
+    return Boolean(systemColorScheme?.matches);
+  }
+
   function isDarkTheme() {
     const palette = document.documentElement?.getAttribute('data-ag-cs-palette');
-    if (palette === 'crystal' || palette === 'alabaster') return false;
-    if (palette === 'obsidian' || palette === 'warm') return true;
+    if (palette === 'crystal' || palette === 'alabaster' || palette === 'sepia' || palette === 'sage') return false;
+    if (palette === 'obsidian' || palette === 'warm' || palette === 'midnight') return true;
     const b = document.body?.classList;
     const h = document.documentElement?.classList;
     if (b?.contains('theme-light') || b?.contains('light-theme') || b?.contains('light')) return false;
     if (b?.contains('theme-dark') || b?.contains('dark') || b?.contains('dark-theme')) return true;
     if (h?.contains('theme-light') || h?.contains('light-theme') || h?.contains('light')) return false;
     if (h?.contains('theme-dark') || h?.contains('dark') || h?.contains('dark-theme')) return true;
-    return true;
+    return !Boolean(systemColorScheme?.matches);
   }
 
   let lastThemeKey = '';
@@ -225,7 +235,7 @@
         (crabSignboard?.kind === 'star' && cfg.crabSignboard !== 'auto')) {
       removeCrabSignboard();
     }
-    const palette = focusCore?.resolvePalette(cfg.palette, systemColorScheme?.matches) ?? cfg.palette;
+    const palette = focusCore?.resolvePalette(cfg.palette, prefersLightForAuto()) ?? cfg.palette;
     const lang = getLang();
     html.setAttribute('data-ag-cs-style', '1');
     html.setAttribute('data-ag-cs-palette', palette);
@@ -758,6 +768,7 @@
   let activeRange = 'all';
   let modelsExpanded = false;
   let lastPanelRenderKey = '';
+  let cornerApiRollup = null;
 
   function loadUsageCache() {
     try {
@@ -772,6 +783,7 @@
   }
 
   function saveUsageCache() {
+    cornerApiRollup = null;
     try {
       const obj = {};
       for (const [id, rec] of usageRecords.entries()) obj[id] = rec;
@@ -793,6 +805,7 @@
     if (entries.length === 0) {
       usageHasData = true;
       renderHomePanel();
+      updateCornerApiChip();
       return;
     }
 
@@ -865,7 +878,10 @@
       }
     } finally {
       usageLoading = false;
-      if (!destroyed) renderHomePanel();
+      if (!destroyed) {
+        renderHomePanel();
+        updateCornerApiChip();
+      }
     }
   }
 
@@ -997,6 +1013,8 @@
       data.sessions,
       data.calls,
       data.tokens,
+      data.costUsd,
+      data.cacheSavedUsd,
       data.activeDays,
       data.peakHour || '',
       data.model || '',
@@ -1075,6 +1093,13 @@
         if (!skeleton) val.title = titleText;
         cell.appendChild(lbl);
         cell.appendChild(val);
+        if (k === 'tokens' && !skeleton) {
+          const amount = document.createElement('span');
+          amount.className = 'ag-cs-home-api-cost';
+          amount.textContent = ui.apiCost + ' ' + usageCore.formatCompactUsd(data.costUsd);
+          amount.title = ui.apiCacheSaved + ': ' + usageCore.formatCompactUsd(data.cacheSavedUsd) + '\n' + ui.apiPriceNote;
+          cell.appendChild(amount);
+        }
         stats.appendChild(cell);
       }
       panel.appendChild(stats);
@@ -1221,7 +1246,8 @@
         const outTok = m.output || 0;
         const sp = document.createElement('span');
         sp.className = 'ag-cs-home-model-split';
-        sp.textContent = `${usageCore.formatCompactTokens(inp)} in · ${usageCore.formatCompactTokens(outTok)} out`;
+        sp.textContent = `${usageCore.formatCompactUsd(m.costUsd)} · ${usageCore.formatCompactTokens(m.tokens)}`;
+        sp.title = `${ui.apiCost} · ${usageCore.formatCompactTokens(inp)} in · ${usageCore.formatCompactTokens(outTok)} out`;
         const sh = document.createElement('span');
         sh.className = 'ag-cs-home-model-share';
         sh.textContent = totalAll > 0 ? ((Math.round((m.tokens / totalAll) * 1000) / 10).toFixed(1) + '%') : '—';
@@ -1861,7 +1887,7 @@
   function renderContextPopoverContent(pop, data, cascadeId) {
     const lang = getLang();
     const ui = uiText(lang);
-    const card = openPopoverAnchor?.closest?.('.surface-composer-card') || document.querySelector('[data-testid="agent-input-box"] .surface-composer-card');
+    const card = getPopoverComposer();
     const { ring, draftEst, activeQuota } = getRingTelemetryForCard(card, data);
     const totalW = ring.maxTokens || 256000;
     const sys = Number(data?.sysTokens || 0);
@@ -1980,6 +2006,10 @@
             <span class="ag-cs-ctx-sub">${data?.turns || 0} ${escapeHtml(ui.turnsUnit || 'turns')} · ${data?.calls || 0} ${escapeHtml(ui.callsUnit || 'calls')} · ${escapeHtml(ui.outShort || 'Out')} ${formatCompactK(data?.totalOutput || 0)}</span>
           </div>
         </div>
+        <div class="ag-cs-ctx-api-cost" title="${escapeHtml(ui.apiPriceNote)}">
+          <span>${escapeHtml(ui.apiCost)} <strong>${escapeHtml(apiAmount(data?.costUsd))}</strong></span>
+          <span>${escapeHtml(ui.apiCacheSaved)} <strong>${escapeHtml(apiAmount(data?.cacheSavedUsd))}</strong></span>
+        </div>
         <div class="ag-cs-ctx-sec-title">${escapeHtml(ui.ctxBreakdownTitle || 'Context Window Breakdown')}</div>
         <div class="ag-cs-ctx-rows">
           ${segRows
@@ -2049,6 +2079,7 @@
                     </div>
                     ${t.userPreview ? `<div class="ag-cs-ctx-turn-prompt">${escapeHtml(t.userPreview)}</div>` : ''}
                     <div class="ag-cs-ctx-turn-meta">
+                      <span title="${escapeHtml(ui.apiCost)}">${escapeHtml(apiAmount(t.costUsd))}</span>
                       <span>${escapeHtml(ui.outShort || 'Out')} ${formatCompactK(t.output)}</span>
                       ${t.thinking > 0 ? `<span>${escapeHtml(ui.thinkShort || 'Think')} ${formatCompactK(t.thinking)}</span>` : ''}
                       ${t.toolCalls > 0 ? `<span>🔧 ×${t.toolCalls}</span>` : ''}
@@ -2330,6 +2361,11 @@
     pop.style.top = Math.round(Math.max(8, top)) + 'px';
   }
 
+  function getPopoverComposer() {
+    return (openPopoverAnchor === cornerApiChip ? cornerApiCard : openPopoverAnchor?.closest?.('.surface-composer-card')) ||
+      document.querySelector('[data-testid="agent-input-box"] .surface-composer-card');
+  }
+
   function openContextPopover(anchor, data, initialTab) {
     if (openPopover && openPopoverAnchor === anchor && (!initialTab || activeHudTab === initialTab)) {
       closeContextPopover();
@@ -2338,7 +2374,8 @@
     closeContextPopover();
     closeEffortPopover();
     if (initialTab) activeHudTab = initialTab;
-    const inputBox = anchor?.closest?.('[data-testid="agent-input-box"]') || document.querySelector('[data-testid="agent-input-box"]');
+    const scope = anchor === cornerApiChip ? cornerApiCard : anchor;
+    const inputBox = scope?.closest?.('[data-testid="agent-input-box"]') || document.querySelector('[data-testid="agent-input-box"]');
     const cascadeId = resolveCascadeId(inputBox);
     openPopoverCascadeId = cascadeId;
 
@@ -2352,7 +2389,7 @@
     positionPopoverAboveAnchor(pop, anchor);
 
     Promise.all([
-      cascadeId ? fetchActiveConvo(cascadeId, true) : Promise.resolve(null),
+      cascadeId ? fetchActiveConvo(cascadeId, true, anchor === cornerApiChip ? scope : null) : Promise.resolve(null),
       fetchQuotaData(false),
     ]).then(([fresh]) => {
       if (openPopover === pop && pop.isConnected) {
@@ -2573,6 +2610,7 @@
             const rec = usageCore.analyzeTrajectoryForUsage(res, sum, cascadeId);
             if (rec) {
               usageRecords.set(cascadeId, rec);
+              cornerApiRollup = null;
               if (isCloud || cloudOnlyCascadeIds.has(cascadeId)) saveUsageCache();
             }
           } catch {}
@@ -2610,6 +2648,7 @@
         }
 
         entry.data = analyzed;
+        if (cascadeId === cornerApiCascadeId) updateCornerApiChip();
         entry.lastStep = stepCount;
         entry.lastMod = lastMod;
         entry.lastSubCount = childMetaList.length;
@@ -2634,6 +2673,7 @@
   // ── Pixel Crab Mascot Player ───────────────────────────────────────────
   const crabPageMountedAt = Date.now();
   let crabSignboard = null;
+  let lastCrabQuoteIndex = -1;
   let crabSignboardState = focusCore?.readCrabSignboardState();
   let crabState = {
     root: null,
@@ -2699,7 +2739,13 @@
     el.setAttribute('data-kind', kind);
     const message = document.createElement('div');
     message.setAttribute('role', 'status');
-    message.textContent = ui[messageKey];
+    const quotePool = ui.crabQuotesPool;
+    if (trigger === 'tickle' && ['almanac', 'praise', 'fedPraise'].includes(kind) && quotePool?.length) {
+      lastCrabQuoteIndex = focusCore.pickNextQuoteIndex(quotePool.length, lastCrabQuoteIndex);
+      message.textContent = '🦀 ' + quotePool[lastCrabQuoteIndex];
+    } else {
+      message.textContent = ui[messageKey];
+    }
     el.appendChild(message);
 
     const addButton = (parent, label, className, action, ariaLabel) => {
@@ -5950,6 +5996,90 @@
     return true;
   }
 
+  let cornerApiChip = null;
+  let cornerApiCard = null;
+  let cornerApiCascadeId = '';
+  let cornerApiResizeObserver = null;
+  let cornerApiRequestedRollup = false;
+
+  function apiAmount(usd) {
+    return Number.isFinite(usd) ? usageCore.formatCompactUsd(usd) : '—';
+  }
+
+  function removeCornerApiChip() {
+    if (cornerApiChip && openPopoverAnchor === cornerApiChip) closeContextPopover();
+    cornerApiResizeObserver?.disconnect();
+    cornerApiResizeObserver = null;
+    cornerApiChip?.remove();
+    cornerApiChip = null;
+    cornerApiCard = null;
+    cornerApiCascadeId = '';
+  }
+
+  function checkCornerApiClearance() {
+    if (!cornerApiChip || !cornerApiCard?.isConnected) return;
+    const crowded = window.innerWidth - cornerApiCard.getBoundingClientRect().right < 210;
+    if (crowded) {
+      cornerApiChip.setAttribute('data-ag-cs-crowded', '1');
+      if (openPopoverAnchor === cornerApiChip) closeContextPopover();
+    } else {
+      cornerApiChip.removeAttribute('data-ag-cs-crowded');
+    }
+  }
+
+  function updateCornerApiChip() {
+    if (!cornerApiChip) return;
+    const ui = uiText();
+    const chat = activeTrajCache.get(cornerApiCascadeId)?.data;
+    if (!cornerApiRollup && (usageHasData || usageRecords.size > 0)) {
+      const { costUsd, cacheSavedUsd } = usageCore.aggregateUsageRollup(Array.from(usageRecords.values()), 'all');
+      cornerApiRollup = { costUsd, cacheSavedUsd };
+    }
+    const label = `✦ ${ui.apiThisChat} ${apiAmount(chat?.costUsd)} · ${ui.apiAllChats} ${apiAmount(cornerApiRollup?.costUsd)}`;
+    if (cornerApiChip.textContent !== label) cornerApiChip.textContent = label;
+    const tooltip = [
+      `${ui.apiThisChat} · ${ui.apiCacheSaved}: ${apiAmount(chat?.cacheSavedUsd)}`,
+      `${ui.apiAllChats} · ${ui.apiCacheSaved}: ${apiAmount(cornerApiRollup?.cacheSavedUsd)}`,
+      ui.apiPriceNote,
+    ].join('\n');
+    if (cornerApiChip.title !== tooltip) cornerApiChip.title = tooltip;
+    if (cornerApiChip.getAttribute('aria-label') !== label) cornerApiChip.setAttribute('aria-label', label);
+  }
+
+  function syncCornerApiChip(card) {
+    const view = card?.closest('[data-testid="conversation-view"]');
+    if (cfg.cornerApiChip === false || cfg.focusMode || !(window.innerWidth > 1280) || !view || card.closest('.agy-home')) {
+      removeCornerApiChip();
+      return;
+    }
+    const cascadeId = resolveCascadeId(card.closest('[data-testid="agent-input-box"]'));
+    if (!cornerApiChip || card !== cornerApiCard || cascadeId !== cornerApiCascadeId) {
+      removeCornerApiChip();
+      cornerApiCard = card;
+      cornerApiCascadeId = cascadeId;
+      cornerApiChip = document.createElement('button');
+      cornerApiChip.type = 'button';
+      cornerApiChip.className = 'ag-cs-corner-api-chip';
+      cornerApiChip.setAttribute('data-ag-no-i18n', '');
+      cornerApiChip.addEventListener('click', () => {
+        if (openPopover && openPopoverAnchor === cornerApiChip) closeContextPopover();
+        else openContextPopover(cornerApiChip, activeTrajCache.get(cornerApiCascadeId)?.data, 'breakdown');
+      });
+      document.body.appendChild(cornerApiChip);
+      checkCornerApiClearance();
+      if (typeof ResizeObserver === 'function') {
+        cornerApiResizeObserver = new ResizeObserver(checkCornerApiClearance);
+        cornerApiResizeObserver.observe(card);
+        cornerApiResizeObserver.observe(view);
+      }
+    }
+    updateCornerApiChip();
+    if (!cornerApiRequestedRollup && !usageHasData && !usageRecords.size && ensureHooks()) {
+      cornerApiRequestedRollup = true;
+      void refreshUsageRollup(false);
+    }
+  }
+
   function syncComposers() {
     const cards = Array.from(document.querySelectorAll('[data-testid="agent-input-box"] .surface-composer-card'));
     const lang = getLang();
@@ -6025,8 +6155,9 @@
       if (showAura) syncComposerAura(card, inputBox, cascadeId, cached, decision);
       if (card === primaryCard) syncFollowUp(card, cached, decision);
 
+      const needsCornerInfo = card === primaryCard && cfg.cornerApiChip !== false && !cfg.focusMode && window.innerWidth > 1280 && !isHomeCard;
       const needsCrabInfo = card === primaryCard && cfg.mascot === 'crab' && cfg.crabSignboard !== 'off';
-      if (inConvo && cascadeId && (showFooter || showAura || needsCrabInfo)) {
+      if (inConvo && cascadeId && (showFooter || showAura || needsCrabInfo || needsCornerInfo)) {
         fetchActiveConvo(cascadeId, false, card).then((fresh) => {
           if (!destroyed && fresh && card.isConnected) {
             if (showAura && composerAura?.card === card && composerAura.cascadeId === cascadeId) {
@@ -6034,11 +6165,10 @@
               syncFollowUp(card, fresh, composerAura.decision);
             }
             if (crabState.anchor === card) syncCrab(card, fresh);
-            if (!showFooter || !footer.isConnected || cfg.inlineStats === false || cfg.composerRestyle === false) return;
-            updateFooterWidgets(card, footer, fresh);
-            syncSurroundHud(card, footer, fresh);
-            if (card === primaryCard) {
-              syncTurnBadges(fresh);
+            if (showFooter && footer.isConnected && cfg.inlineStats !== false && cfg.composerRestyle !== false) {
+              updateFooterWidgets(card, footer, fresh);
+              syncSurroundHud(card, footer, fresh);
+              if (card === primaryCard) syncTurnBadges(fresh);
             }
             if (
               openPopover &&
@@ -6089,6 +6219,7 @@
       if (card === primaryCard) syncTurnBadges(cached);
     }
 
+    syncCornerApiChip(primaryCard);
     syncCrab(primaryCard, activeInfoForCrab);
     syncSmoothCaret(false);
   }
@@ -6486,8 +6617,11 @@
         opts: [
           ['obsidian', ui.optObsidian || 'Obsidian'],
           ['warm', ui.optPaletteWarm || 'Warm Charcoal'],
+          ['midnight', ui.optPaletteMidnight || 'Midnight'],
           ['crystal', ui.optPaletteCrystal || 'Crystal'],
           ['alabaster', ui.optPaletteAlabaster || 'Alabaster'],
+          ['sepia', ui.optPaletteSepia || 'Sepia'],
+          ['sage', ui.optPaletteSage || 'Sage'],
           ['auto', ui.optPaletteAuto || 'Follow System'],
           ['claude', 'Claude'],
           ['host', ui.optHost || 'Follow Antigravity'],
@@ -6602,8 +6736,16 @@
           [false, ui.offLabel || 'Off'],
         ],
       },
-      inlineStats: {
-        key: 'inlineStats',
+      cornerApiChip: {
+        key: 'cornerApiChip',
+        title: ui.setCornerApiChipTitle,
+        desc: ui.setCornerApiChipDesc,
+        opts: [
+          [true, ui.onLabel || 'On'],
+          [false, ui.offLabel || 'Off'],
+        ],
+      },
+      inlineStats: {        key: 'inlineStats',
         title: ui.setInlineStatsTitle || 'Inline Stats & Remaining Ring',
         desc: ui.setInlineStatsDesc || 'Show inline session stats & remaining capacity ring.',
         opts: [
@@ -6761,7 +6903,7 @@
       {
         id: 'telemetry',
         title: ui.grpTelemetry || 'Usage Ring & HUD',
-        keys: ['inlineStats', 'ringMode', 'turnBadges'],
+        keys: ['inlineStats', 'ringMode', 'turnBadges', 'cornerApiChip'],
         hudKeys: ['hudTopBar', 'hudBottomBar', 'hudRimProgress', 'hudFooterChip', 'hudCompact'],
       },
     ];
@@ -6912,7 +7054,7 @@
     if (el.closest('.ag-cs-history-rail')) return true;
     return Boolean(
       el.closest(
-        '.ag-cs-home-panel-seat, .ag-cs-ripple-host, .ag-cs-crab, .ag-cs-meteor-stage, .ag-cs-wish-toast, .ag-cs-crab-signboard, .ag-cs-sprint-pill, .ag-cs-cost-guard-bar, .ag-cs-inline-stats, .ag-cs-context-ring, .ag-cs-ctx-popover, .ag-cs-effort-popover, .ag-cs-perf-backdrop, .ag-cs-smooth-caret, .ag-cs-turn-bar, .ag-cs-code-fold, .ag-cs-code-fold-toolbar, .ag-cs-hud-top-bar, .ag-cs-hud-bottom-bar, .ag-cs-hud-footer-chip, #' +
+        '.ag-cs-home-panel-seat, .ag-cs-ripple-host, .ag-cs-crab, .ag-cs-meteor-stage, .ag-cs-wish-toast, .ag-cs-crab-signboard, .ag-cs-sprint-pill, .ag-cs-cost-guard-bar, .ag-cs-inline-stats, .ag-cs-context-ring, .ag-cs-corner-api-chip, .ag-cs-ctx-popover, .ag-cs-effort-popover, .ag-cs-perf-backdrop, .ag-cs-smooth-caret, .ag-cs-turn-bar, .ag-cs-code-fold, .ag-cs-code-fold-toolbar, .ag-cs-hud-top-bar, .ag-cs-hud-bottom-bar, .ag-cs-hud-footer-chip, #' +
           SETTINGS_SEC_ID +
           ', #ag-claude-style-css'
       )
@@ -7330,13 +7472,8 @@
     popoverDraftRaf = 0;
     popoverDraftTimer = 0;
     if (destroyed || !openPopover || !openPopover.isConnected) return;
-    const latest =
-      activeTrajCache.get(openPopoverCascadeId)?.data ||
-      openPopoverAnchor?.closest?.('.surface-composer-card')?._agCsLastData ||
-      null;
-    const card =
-      openPopoverAnchor?.closest?.('.surface-composer-card') ||
-      document.querySelector('[data-testid="agent-input-box"] .surface-composer-card');
+    const card = getPopoverComposer();
+    const latest = activeTrajCache.get(openPopoverCascadeId)?.data || card?._agCsLastData || null;
     const { ring, draftEst } = getRingTelemetryForCard(card, latest);
     const draft = Number(draftEst.tokens || 0);
     const hasDraft = draft > 0;
@@ -7444,6 +7581,9 @@
   function onWindowResize() {
     if (destroyed) return;
     closeQuickMenu();
+    if (window.innerWidth <= 1280) removeCornerApiChip();
+    else checkCornerApiClearance();
+    scheduleSync();
     if (openPopover && openPopover.isConnected && openPopoverAnchor && openPopoverAnchor.isConnected) {
       positionPopoverAboveAnchor(openPopover, openPopoverAnchor);
     }
@@ -7521,6 +7661,7 @@
     coreTornDown = true;
     destroyed = true;
     closeQuickMenu();
+    removeCornerApiChip();
     cancelScheduledSync();
     removeHistoryRail();
     clearComposerAura();

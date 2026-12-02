@@ -9,6 +9,71 @@
   const HOME_MODEL_ROWS = 6;
   const HOME_MODEL_COLOUR_COUNT = 10;
 
+  // USD per 1M tokens in the release reference schedule.
+  const MODEL_API_PRICING = [
+    [/opus/i,           { tier: 'claude-opus', input: 5, cacheRead: 0.5, cacheWrite: 6.25, output: 25 }],
+    [/sonnet/i,         { tier: 'claude-sonnet', input: 3, cacheRead: 0.3, cacheWrite: 3.75, output: 15 }],
+    [/haiku/i,          { tier: 'claude-haiku', input: 1, cacheRead: 0.1, cacheWrite: 1.25, output: 5 }],
+    [/carbon|argon|ultra/i, { tier: 'gemini-flagship', input: 2.5, cacheRead: 0.25, cacheWrite: 2.5, output: 15 }],
+    [/hydrogen|\bpro\b/i, { tier: 'gemini-pro', input: 1.25, cacheRead: 0.125, cacheWrite: 1.25, output: 10 }],
+    [/lite|\bmini\b|nano/i, { tier: 'lite', input: 0.1, cacheRead: 0.01, cacheWrite: 0.1, output: 0.4 }],
+    [/neon|flash/i,     { tier: 'gemini-flash', input: 0.3, cacheRead: 0.03, cacheWrite: 0.3, output: 2.5 }],
+    [/\bgpt|\bo[134]\b/i, { tier: 'openai-flagship', input: 2.5, cacheRead: 0.25, cacheWrite: 2.5, output: 10 }],
+  ];
+  const DEFAULT_API_PRICING = { tier: 'default', input: 1.25, cacheRead: 0.125, cacheWrite: 1.25, output: 10, estimated: true };
+
+  function resolveModelApiPricing(modelName) {
+    const name = String(modelName ?? '');
+    const match = MODEL_API_PRICING.find(([pattern, rate]) =>
+      pattern.test(name) && (rate.tier !== 'gemini-pro' || !/flash/i.test(name))
+    );
+    return { ...(match?.[1] || DEFAULT_API_PRICING) };
+  }
+
+  function computeTokenCostUsd(usage, modelName) {
+    const pricing = resolveModelApiPricing(modelName);
+    const tokenCount = (key) => {
+      const value = usage?.[key] ?? usage?.[key + 'Tokens'];
+      return Number.isFinite(value) && value > 0 ? value : 0;
+    };
+    const cacheRead = tokenCount('cacheRead');
+    return {
+      costUsd: (tokenCount('input') * pricing.input + cacheRead * pricing.cacheRead +
+        tokenCount('cacheWrite') * pricing.cacheWrite + tokenCount('output') * pricing.output) / 1e6,
+      cacheSavedUsd: cacheRead * Math.max(0, pricing.input - pricing.cacheRead) / 1e6,
+      tier: pricing.tier,
+      estimated: Boolean(pricing.estimated),
+    };
+  }
+
+  function formatCompactUsd(usd, { approx = true } = {}) {
+    if (!Number.isFinite(usd) || usd <= 0) return '$0.00';
+    if (usd < 0.01) return '<$0.01';
+    const amount = usd < 100 ? usd.toFixed(2) : usd < 1000 ? usd.toFixed(1) : Math.round(usd).toLocaleString('en-US');
+    return (approx ? '~$' : '$') + amount;
+  }
+
+  function sumApiCosts(entries) {
+    let costUsd = 0;
+    let cacheSavedUsd = 0;
+    for (const entry of entries) {
+      costUsd += entry.costUsd;
+      cacheSavedUsd += entry.cacheSavedUsd;
+    }
+    return { costUsd, cacheSavedUsd };
+  }
+
+  function apiReportLine(data, lang) {
+    const [cost, saved] = {
+      'zh-CN': ['等价 API 费用', 'KV 缓存已省'],
+      'zh-TW': ['等值 API 費用', 'KV 快取已省'],
+      yue: ['等值 API 費用', 'KV 快取慳咗'],
+      en: ['Equivalent API cost', 'Saved via KV cache'],
+      ja: ['API 換算額', 'KV キャッシュによる節約額'],
+    }[lang];
+    return '- ' + cost + ': ' + formatCompactUsd(data.costUsd) + ' | ' + saved + ': ' + formatCompactUsd(data.cacheSavedUsd);
+  }
+
   function resolveLang(langOrZh) {
     if (langOrZh === true) return 'zh-CN';
     if (langOrZh === false || langOrZh === null) return 'en';
@@ -522,16 +587,21 @@
     const peakHour = hourSum > 0 ? formatHomeHour(bestHour, zh) : null;
 
     const models = Object.values(modelTotals)
-      .map((m) => ({
-        id: m.id,
-        input: m.input,
-        output: m.output,
-        cacheRead: m.cacheRead,
-        cacheWrite: m.cacheWrite,
-        tokens: m.tokens,
-        calls: m.calls,
-        sessions: m.sessionsSet.size,
-      }))
+      .map((m) => {
+        const { costUsd, cacheSavedUsd } = computeTokenCostUsd(m, m.id);
+        return {
+          id: m.id,
+          input: m.input,
+          output: m.output,
+          cacheRead: m.cacheRead,
+          cacheWrite: m.cacheWrite,
+          tokens: m.tokens,
+          calls: m.calls,
+          sessions: m.sessionsSet.size,
+          costUsd,
+          cacheSavedUsd,
+        };
+      })
       .sort((a, b) => b.tokens - a.tokens || b.calls - a.calls || a.id.localeCompare(b.id));
 
     const favModel = models.length > 0 ? models[0].id : null;
@@ -568,6 +638,7 @@
       sessions: sessionSet.size,
       calls: totalCalls,
       tokens: totalTokens,
+      ...sumApiCosts(models),
       activeDays: activeDaySet.size,
       peakHour,
       model: favModel,
@@ -1079,6 +1150,7 @@
         speed,
         retries: Number(val.retries || 0),
       };
+      Object.assign(callObj, computeTokenCostUsd(callObj, callObj.modelDisplayName));
       callList.push(callObj);
       if (arrIndices.length > 0) callArrIndicesMap.set(callObj, arrIndices);
       const plannerSteps = arrIndices.map((idx) => steps[idx]).filter((st) => st?.step?.case === 'plannerResponse');
@@ -1208,6 +1280,7 @@
           speed,
           retries: Array.isArray(md.retryInfos) ? md.retryInfos.length : 0,
         };
+        Object.assign(callObj, computeTokenCostUsd(callObj, callObj.modelDisplayName));
         callList.push(callObj);
         callArrIndicesMap.set(callObj, [idx]);
         if (st.status === 3 || (st.status === undefined && finSec > 0)) {
@@ -1767,6 +1840,8 @@
             nextStartTimeSec: Infinity,
             inProgress: turnInProgress,
             model: c.modelDisplayName || '',
+            costUsd: c.costUsd,
+            cacheSavedUsd: c.cacheSavedUsd,
             calls: 1,
             toolCalls: 0,
             ctxUsed: ctxU,
@@ -1834,6 +1909,7 @@
             nextStartTimeSec: b.nextStartTimeSec,
             inProgress: turnInProgress,
             model: lastC.modelDisplayName || '',
+            ...sumApiCosts(b.calls),
             calls: b.calls.length,
             toolCalls: turnToolCalls,
             ctxUsed: ctxU,
@@ -1925,6 +2001,7 @@
       sumOutput,
       sumThinking,
       sumResponse,
+      ...sumApiCosts(callList),
       totalTokens,
       sumAllTokens: totalTokens,
       cacheHitPct,
@@ -2580,6 +2657,7 @@
         `- Context Remaining: ${fmtInt(remTok)} / ${fmtInt(maxTok)} tokens (${fmtPct(remPct)} free, ${fmtPct(data.contextPct)} used)`,
         `- Context Breakdown: System ${fmtInt(data.sysTokens)} | Tools ${fmtInt(data.toolsTokens)} (${(data.toolsChildren || []).length}) | Chat ${fmtInt(data.chatMsgTokens ?? data.msgTokens)} | Tool Results ${fmtInt(data.toolResultsTokens || 0)} (${data.totalSteps} steps)`,
         `- Session Totals (${data.totalCalls} calls): Input ${fmtInt(data.sumInput)} | Cache Read ${fmtInt(data.sumCacheRead)} (${fmtPct(data.overallCacheHitPct)} hit) | Output ${fmtInt(data.sumOutput)} (Thinking ${fmtInt(data.sumThinking)}, Response ${fmtInt(data.sumResponse)})`,
+        apiReportLine(data, l),
         ...(data.subagentCount > 0
           ? [`- Subagents: ${data.subagentCount} spawned (${data.subagentCalls} calls, ${fmtInt(data.subagentTokens)} total tokens)`]
           : []),
@@ -2614,6 +2692,7 @@
       `- ${labels.rem}: ${fmtInt(remTok)} / ${fmtInt(maxTok)} tokens (${fmtPct(remPct)} ${labels.free}, ${fmtPct(data.contextPct)} ${labels.used})`,
       `- ${labels.brk}: ${labels.sys} ${fmtInt(data.sysTokens)} | ${labels.tools} ${fmtInt(data.toolsTokens)} (${(data.toolsChildren || []).length}) | ${labels.chat} ${fmtInt(data.chatMsgTokens ?? data.msgTokens)} | ${labels.tr} ${fmtInt(data.toolResultsTokens || 0)} (${data.totalSteps} ${labels.steps})`,
       `- ${labels.tot} (${data.totalCalls} ${labels.calls}): ${labels.inp} ${fmtInt(data.sumInput)} | ${labels.cr} ${fmtInt(data.sumCacheRead)} (${fmtPct(data.overallCacheHitPct)} ${labels.hit}) | ${labels.out} ${fmtInt(data.sumOutput)} (${labels.thk} ${fmtInt(data.sumThinking)}, ${labels.rsp} ${fmtInt(data.sumResponse)})`,
+      apiReportLine(data, l),
       ...(data.subagentCount > 0
         ? [`- ${labels.sub}: ${data.subagentCount}${labels.subSpawn} (${data.subagentCalls} ${labels.calls}, ${fmtInt(data.subagentTokens)} tokens)`]
         : []),
@@ -2640,6 +2719,9 @@
     homeRangeStart,
     formatHomeCount,
     formatCompactTokens,
+    resolveModelApiPricing,
+    computeTokenCostUsd,
+    formatCompactUsd,
     formatHomeHour,
     homeShortDateFormat,
     homeShortDate,

@@ -7,7 +7,7 @@ const { execFileSync, spawn } = require('child_process');
 const { PALETTE_OPTIONS } = require('./focus-core');
 
 const STYLE_ID = 'ag-claude-style-css';
-const PLUGIN_VERSION = '2.5.0';
+const PLUGIN_VERSION = '2.6.0';
 const SETTING_BINDING = '__agClaudeStyleSetting';
 const STARTUP_GRACE_SECONDS = 90;
 const IS_MAC = process.platform === 'darwin';
@@ -25,7 +25,7 @@ const CONFIG_FILE = path.join(__dirname, 'config.json');
 
 const DEFAULT_CONFIG = {
   language: 'zh-CN',
-  palette: 'obsidian',
+  palette: 'auto',
   homeLayout: 'studio',
   homeRipple: true,
   chatRipple: true,
@@ -34,6 +34,7 @@ const DEFAULT_CONFIG = {
   crabSignboard: 'auto',
   logoInk: 'accent',
   inlineStats: true,
+  cornerApiChip: true,
   ringMode: 'dual',
   turnBadges: true,
   focusMode: false,
@@ -72,6 +73,7 @@ const CONFIG_VALIDATORS = {
   crabSignboard: ['auto', 'care', 'off'],
   logoInk: ['accent', 'foreground'],
   inlineStats: 'boolean',
+  cornerApiChip: 'boolean',
   ringMode: ['dual', 'context', 'quota'],
   turnBadges: 'boolean',
   focusMode: 'boolean',
@@ -150,12 +152,26 @@ function readPort() {
 
 const SWARM_SIDECAR_URL_PREFIX = 'plugin://swarm--';
 
+function isLoopbackHttpUrl(lowerUrl, title = '') {
+  if (/^https?:\/\/127\.0\.0\.1(?::\d+)?(?:\/|$)/.test(lowerUrl)) return true;
+  if (/^https?:\/\/\[::1\](?::\d+)?(?:\/|$)/.test(lowerUrl)) return true;
+  if (/^https?:\/\/localhost(?::\d+)?(?:\/|$)/.test(lowerUrl)) {
+    return !title || /antigravity/i.test(title);
+  }
+  return false;
+}
+
 function isInjectableTarget(t) {
   if (!t || !t.webSocketDebuggerUrl) return false;
   const url = typeof t.url === 'string' ? t.url : '';
   const lowerUrl = url.toLowerCase();
   if (lowerUrl.startsWith('devtools://') || lowerUrl.startsWith('data:')) return false;
-  if (t.type === 'page') return true;
+  if (t.type === 'page') {
+    if (lowerUrl.startsWith('http://') || lowerUrl.startsWith('https://')) {
+      return isLoopbackHttpUrl(lowerUrl, typeof t.title === 'string' ? t.title : '');
+    }
+    return true;
+  }
   if (t.type === 'iframe' && lowerUrl.startsWith(SWARM_SIDECAR_URL_PREFIX)) return true;
   return false;
 }
@@ -431,7 +447,7 @@ const REMOVE_EXPRESSION = `(() => {
     if (root.getAttribute('data-ag-cjk') === '1') root.removeAttribute('data-ag-cjk');
   }
   const nodes = document.querySelectorAll(
-    'style#${STYLE_ID}, style#ag-token-hud-style, .ag-cs-home-panel-seat, .ag-cs-ripple-host, .ag-cs-ripple-canvas, .ag-cs-crab, .ag-cs-meteor-stage, .ag-cs-wish-toast, .ag-cs-crab-signboard, .ag-cs-prefix-ghost, .ag-cs-sprint-pill, .ag-cs-cost-guard-bar, .ag-cs-inline-stats, .ag-cs-context-ring, .ag-cs-ctx-popover, .ag-cs-effort-popover, .ag-cs-perf-backdrop, .ag-cs-smooth-caret, .ag-cs-turn-bar, .ag-cs-hud-top-bar, .ag-cs-hud-bottom-bar, .ag-cs-hud-rim-progress, .ag-cs-hud-footer-chip, #ag-cs-settings-sec, .ag-th-top-bar, .ag-th-bottom-bar, .ag-th-rim-progress, .ag-th-footer-chip, .ag-th-popover, .ag-th-turn-bar, .ag-th-reopen-pill'
+    'style#${STYLE_ID}, style#ag-token-hud-style, .ag-cs-home-panel-seat, .ag-cs-ripple-host, .ag-cs-ripple-canvas, .ag-cs-crab, .ag-cs-meteor-stage, .ag-cs-wish-toast, .ag-cs-crab-signboard, .ag-cs-prefix-ghost, .ag-cs-sprint-pill, .ag-cs-cost-guard-bar, .ag-cs-inline-stats, .ag-cs-context-ring, .ag-cs-corner-api-chip, .ag-cs-ctx-popover, .ag-cs-effort-popover, .ag-cs-perf-backdrop, .ag-cs-smooth-caret, .ag-cs-turn-bar, .ag-cs-hud-top-bar, .ag-cs-hud-bottom-bar, .ag-cs-hud-rim-progress, .ag-cs-hud-footer-chip, #ag-cs-settings-sec, .ag-th-top-bar, .ag-th-bottom-bar, .ag-th-rim-progress, .ag-th-footer-chip, .ag-th-popover, .ag-th-turn-bar, .ag-th-reopen-pill'
   );
   nodes.forEach((n) => n.remove());
   return { removed: nodes.length };

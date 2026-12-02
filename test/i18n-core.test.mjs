@@ -399,6 +399,25 @@ test('createDomTranslator translates full Antigravity UI across all 5 locales, g
   }
 });
 
+test('crab quotes and API cost labels are complete in all five locales', () => {
+  const languages = ['zh-CN', 'zh-TW', 'yue', 'en', 'ja'];
+  assert.ok(i18nLocales.CRAB_QUOTES.length >= 20);
+  for (const row of i18nLocales.CRAB_QUOTES) {
+    assert.equal(row.length, languages.length);
+    assert.ok(row.every((line) => typeof line === 'string' && line.trim()));
+  }
+  for (const [index, lang] of languages.entries()) {
+    const ui = i18nLocales.getUiStrings(lang);
+    assert.deepEqual(ui.crabQuotesPool, i18nLocales.CRAB_QUOTES.map((row) => row[index]));
+    assert.equal(new Set(ui.crabQuotesPool).size, ui.crabQuotesPool.length);
+    for (const key of ['setCornerApiChipTitle', 'setCornerApiChipDesc', 'apiCost', 'apiCacheSaved', 'apiPriceNote', 'apiThisChat', 'apiAllChats']) {
+      assert.ok(i18nLocales.UI_TABLE[key][index].trim(), lang + " " + key);
+    }
+  }
+  assert.ok(i18nLocales.getUiStrings('en').crabQuotesPool.some((line) => line.includes('load-bearing comment')));
+  assert.ok(i18nLocales.getUiStrings('yue').crabQuotesPool.some((line) => line.includes('主力牆')));
+});
+
 test('i18n-locales dictionary has unique English keys, complete 5-language rows, and valid regex rules', () => {
   const seen = new Set();
   for (const row of i18nLocales.DICT_ROWS) {
