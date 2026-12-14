@@ -5952,7 +5952,7 @@
     const latest = Array.from(viewport.querySelectorAll(USER_MESSAGE_STEP + ', ' + AGENT_RESPONSE))
       .findLast((node) => node.closest(CONVERSATION_VIEW) === view && !node.closest(SUBAGENT_CONVERSATION));
     if (!latest?.matches(AGENT_RESPONSE) || dismissedFollowUps.has(latest)) return null;
-    const roots = latest.querySelectorAll('[data-testid="planner-response-text"] > [data-markdown-root]');
+    const roots = latest.querySelectorAll('[data-testid="planner-response-text"] [data-markdown-root]');
     const text = focusCore.extractFollowUpSuggestion(collectFollowUpBlocks(roots), getLang());
     return text ? { card, editor, placeholder, response: latest, text } : null;
   }
