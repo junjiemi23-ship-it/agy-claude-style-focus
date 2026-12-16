@@ -88,6 +88,7 @@
     quotaDepletes: ['预计 {time} 耗尽', '預計 {time} 耗盡', '預計 {time} 用晒', 'Estimated to run out in {time}', '約 {time} で上限に達する見込み'],
     activeTag: ['当前', '目前', '而家', 'Active', '使用中'],
     remShort: ['剩余', '剩餘', '剩餘', 'Rem', '残り'],
+    fiveHourLabel: ['5小时配额', '5小時配額', '5小時配額', '5h Limit', '5時間枠'],
     weeklyLabel: ['周配额', '週配額', '週配額', 'Weekly', '週間'],
     popoverTitle: ['上下文窗口与 Token 监控', '上下文視窗與 Token 監控', '上下文視窗同 Token 監控', 'Context & Token HUD', 'コンテキスト＆Token HUD'],
     compactBtnTitle: ['向输入框填入 /compact 压缩上下文', '向輸入框填入 /compact 壓縮上下文', '填入 /compact 到輸入框壓縮上下文', 'Fill /compact into composer', '入力欄に /compact を入力して圧縮'],
