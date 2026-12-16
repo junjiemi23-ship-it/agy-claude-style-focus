@@ -1332,3 +1332,32 @@ test('latestCompleted preserves step model ID and cache measurements without lif
     promptTokens: 150000, outputTokens: 70,
   });
 });
+
+test('getActiveQuotaInfo matches models listed in group description when no separate group name matches', () => {
+  const quota = {
+    groups: [
+      {
+        name: 'Gemini Models',
+        groupName: 'Gemini Models',
+        desc: 'Models within this group: Gemini 4 Neon, Gemini 4 Carbon, Gemini 4 Hydrogen, Orchestrator (Argon)',
+        buckets: [
+          { window: 'weekly', disabled: false, remainingPct: 75.9 },
+          { window: '5h', disabled: false, remainingPct: 91.9 },
+        ],
+      },
+      {
+        name: 'Claude and GPT models',
+        groupName: 'Claude and GPT models',
+        desc: 'Models within this group: Claude Opus 5.5, Claude Sonnet 5.5',
+        buckets: [
+          { window: 'weekly', disabled: false, remainingPct: 99.9 },
+          { window: '5h', disabled: false, remainingPct: 100 },
+        ],
+      },
+    ],
+    modelConfigs: [],
+  };
+  assert.equal(usageCore.getActiveQuotaInfo(quota, 'Orchestrator (Argon)')?.groupName, 'Gemini Models');
+  assert.equal(usageCore.getActiveQuotaInfo(quota, 'Gemini 4 Hydrogen High')?.effectiveRemainingPct, 75.9);
+  assert.equal(usageCore.getActiveQuotaInfo(quota, 'Claude Opus 5.5 High')?.groupName, 'Claude and GPT models');
+});

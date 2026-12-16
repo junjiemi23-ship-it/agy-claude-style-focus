@@ -2377,6 +2377,18 @@
           }
         }
       }
+      if (!preferred && lower) {
+        const baseModel = lower
+          .replace(/\s*\((?:low|medium|high|xhigh|max)\)\s*$/i, '')
+          .replace(/\s+(?:low|medium|high|xhigh|max)\s*$/i, '')
+          .trim();
+        if (baseModel) {
+          preferred = groups.find((g) => {
+            const desc = String(g.desc || '').toLowerCase();
+            return desc && (desc.includes(lower) || desc.includes(baseModel));
+          }) || null;
+        }
+      }
       if (!preferred) {
         preferred = groups.find((g) => /gemini/i.test(g.name) && !/argon/i.test(g.name)) || groups[0];
       }

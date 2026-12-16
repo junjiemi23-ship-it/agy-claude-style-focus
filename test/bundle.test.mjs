@@ -5256,3 +5256,255 @@ test('focus mode, sprint pill, dual ring, cost guard bar, and Clawd meteor wish 
     for (const id of intervals) clearInterval(id);
   }
 });
+
+test('quota monitor reads core.cloudCodeService.retrieveUserQuotaSummary and strips selector aria suffix in Antigravity 2.40+', async () => {
+  const makeNode = (tag, opts = {}) => {
+    const classes = new Set(String(opts.className || '').split(/\s+/).filter(Boolean));
+    const attrs = new Map(Object.entries(opts.attrs || {}));
+    const listeners = new Map();
+    const children = [];
+    const node = {
+      tagName: String(tag || 'div').toUpperCase(),
+      nodeType: 1,
+      id: opts.id || '',
+      style: {
+        _props: {},
+        setProperty(k, v) { this._props[k] = String(v); },
+        getPropertyValue(k) { return this._props[k] || ''; },
+        removeProperty(k) { delete this._props[k]; },
+      },
+      classList: {
+        contains: (c) => classes.has(c),
+        add: (...cls) => cls.forEach((c) => classes.add(c)),
+        remove: (...cls) => cls.forEach((c) => classes.delete(c)),
+      },
+      get className() { return Array.from(classes).join(' '); },
+      set className(v) { classes.clear(); String(v).split(/\s+/).filter(Boolean).forEach((c) => classes.add(c)); },
+      children,
+      parentElement: null,
+      parentNode: null,
+      isConnected: true,
+      _text: opts.text || '',
+      get textContent() { return children.length ? children.map((c) => c.textContent).join('') : this._text; },
+      set textContent(v) { children.length = 0; this._text = String(v ?? ''); },
+      set innerHTML(h) {
+        children.length = 0;
+        this._html = String(h ?? '');
+        this._text = this._html.replace(/<[^>]+>/g, '');
+      },
+      get innerHTML() { return this._html || ''; },
+      get firstChild() { return children[0] || null; },
+      get lastElementChild() { return children[children.length - 1] || null; },
+      appendChild(ch) { ch.parentElement = this; ch.parentNode = this; children.push(ch); return ch; },
+      insertBefore(ch, ref) {
+        ch.parentElement = this;
+        ch.parentNode = this;
+        const i = ref ? children.indexOf(ref) : -1;
+        if (i >= 0) children.splice(i, 0, ch);
+        else children.push(ch);
+        return ch;
+      },
+      removeChild(ch) {
+        const i = children.indexOf(ch);
+        if (i >= 0) children.splice(i, 1);
+        ch.parentElement = null;
+        ch.parentNode = null;
+        return ch;
+      },
+      remove() { if (this.parentElement) this.parentElement.removeChild(this); },
+      setAttribute(k, v) { attrs.set(k, String(v)); if (k === 'id') this.id = String(v); },
+      getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
+      hasAttribute(k) { return attrs.has(k); },
+      removeAttribute(k) { attrs.delete(k); },
+      addEventListener(ev, cb) { if (!listeners.has(ev)) listeners.set(ev, []); listeners.get(ev).push(cb); },
+      removeEventListener() {},
+      click() { for (const cb of listeners.get('click') || []) cb({ stopPropagation() {}, preventDefault() {}, target: this }); },
+      getBoundingClientRect() { return { left: 100, top: 300, right: 420, bottom: 330, width: 320, height: 30 }; },
+      animate() { return { cancel() {}, finished: Promise.resolve() }; },
+      closest(sel) {
+        let cur = this;
+        while (cur) { if (matchSel(cur, sel)) return cur; cur = cur.parentElement; }
+        return null;
+      },
+      querySelector(sel) { return this.querySelectorAll(sel)[0] || null; },
+      querySelectorAll(sel) {
+        const out = [];
+        const walk = (n) => { for (const c of n.children) { if (matchSel(c, sel)) out.push(c); walk(c); } };
+        walk(this);
+        return out;
+      },
+    };
+    return node;
+  };
+  function matchOne(n, s) {
+    let rest = s.trim();
+    if (!rest) return false;
+    const tm = /^[a-zA-Z0-9_-]+/.exec(rest);
+    if (tm) { if (n.tagName !== tm[0].toUpperCase()) return false; rest = rest.slice(tm[0].length); }
+    while (rest) {
+      if (rest[0] === '.') {
+        const m = /^\.([a-zA-Z0-9_-]+)/.exec(rest);
+        if (!m || !n.classList.contains(m[1])) return false;
+        rest = rest.slice(m[0].length);
+      } else if (rest[0] === '#') {
+        const m = /^#([a-zA-Z0-9_-]+)/.exec(rest);
+        if (!m || n.id !== m[1]) return false;
+        rest = rest.slice(m[0].length);
+      } else if (rest[0] === '[') {
+        const m = /^\[([a-zA-Z0-9_-]+)(?:="([^"]*)")?\]/.exec(rest);
+        if (!m) return false;
+        if (m[2] !== undefined ? n.getAttribute(m[1]) !== m[2] : !n.hasAttribute(m[1])) return false;
+        rest = rest.slice(m[0].length);
+      } else return false;
+    }
+    return true;
+  }
+  function matchSel(n, sel) {
+    return sel.split(',').some((part) => {
+      const segs = part.trim().split(/\s+/);
+      let cur = n;
+      for (let i = segs.length - 1; i >= 0; i--) {
+        if (!cur) return false;
+        if (i === segs.length - 1) { if (!matchOne(cur, segs[i])) return false; cur = cur.parentElement; }
+        else { while (cur && !matchOne(cur, segs[i])) cur = cur.parentElement; if (!cur) return false; cur = cur.parentElement; }
+      }
+      return true;
+    });
+  }
+
+  const html = makeNode('html');
+  const head = makeNode('head');
+  const body = makeNode('body');
+  html.appendChild(head);
+  html.appendChild(body);
+
+  const convo = makeNode('div', { attrs: { 'data-testid': 'conversation-view' } });
+  const inputBox = makeNode('div', { attrs: { 'data-testid': 'agent-input-box' } });
+  const card = makeNode('div', { className: 'surface-composer-card' });
+  const modelBtn = makeNode('button', {
+    attrs: {
+      'data-testid': 'model-selector-trigger',
+      'aria-label': '选择模型，当前：Gemini 4 Hydrogen High. Applies to /btw and messages sent after this turn',
+    },
+    text: 'Gemini 4 Hydrogen High',
+  });
+  const footer = makeNode('div', { className: 'agy-composer-footer' });
+  card.appendChild(modelBtn);
+  card.appendChild(footer);
+  inputBox.appendChild(card);
+  convo.appendChild(inputBox);
+  body.appendChild(convo);
+
+  const quotaCalls = [];
+  const mockStore = {
+    getState: () => ({
+      trajectorySummaries: { summaries: {} },
+      modelSelection: { default: { model: 1525 } },
+      userStatus: {
+        cascadeModelConfigData: {
+          clientModelConfigs: [
+            { label: 'Gemini 4 Hydrogen (High)', modelId: 'gemini-4-hydrogen-high', quotaInfo: { remainingFraction: 1 }, modelOrAlias: { choice: { value: 1525 } } },
+          ],
+        },
+      },
+    }),
+    subscribe: () => () => {},
+  };
+  inputBox['__reactFiber$test'] = {
+    memoizedProps: {},
+    dependencies: {
+      firstContext: {
+        memoizedValue: {
+          async getCascadeTrajectory() { return { trajectory: { steps: [] } }; },
+        },
+        next: {
+          memoizedValue: { store: mockStore },
+          next: {
+            memoizedValue: {
+              core: {
+                cloudCodeService: {
+                  async retrieveUserQuotaSummary(forceRefresh) {
+                    quotaCalls.push(forceRefresh);
+                    return {
+                      response: {
+                        groups: [
+                          {
+                            displayName: 'Gemini Models',
+                            description: 'Models within this group: Gemini 4 Neon, Gemini 4 Carbon, Gemini 4 Hydrogen',
+                            buckets: [
+                              { bucketId: 'gemini-weekly', window: 'weekly', remaining: { case: 'remainingFraction', value: 0.759 }, disabled: false },
+                              { bucketId: 'gemini-5h', window: '5h', remaining: { case: 'remainingFraction', value: 0.919 }, disabled: false },
+                            ],
+                          },
+                        ],
+                      },
+                    };
+                  },
+                },
+              },
+            },
+            next: null,
+          },
+        },
+      },
+    },
+    return: null,
+  };
+
+  const doc = {
+    documentElement: html,
+    head,
+    body,
+    hidden: false,
+    createElement: (t) => makeNode(t),
+    getElementById: (id) => html.querySelector('#' + id),
+    querySelector: (s) => html.querySelector(s),
+    querySelectorAll: (s) => html.querySelectorAll(s),
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  const timers = new Set();
+  const intervals = new Set();
+  const sandbox = {
+    document: doc,
+    location: { href: 'app://antigravity/chat', pathname: '/chat', protocol: 'app:' },
+    localStorage: { _m: {}, getItem(k) { return this._m[k] || null; }, setItem(k, v) { this._m[k] = String(v); }, removeItem() {} },
+    MutationObserver: class { observe() {} disconnect() {} },
+    setTimeout: (fn, ms) => { const id = setTimeout(fn, ms); timers.add(id); return id; },
+    clearTimeout: (id) => { timers.delete(id); clearTimeout(id); },
+    setInterval: (fn, ms) => { const id = setInterval(fn, ms); intervals.add(id); return id; },
+    clearInterval: (id) => { intervals.delete(id); clearInterval(id); },
+    matchMedia: () => ({ matches: false }),
+    console,
+  };
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+
+  try {
+    const res = vm.runInNewContext(cdp.buildInjectExpression(cdp.DEFAULT_CONFIG), sandbox);
+    assert.equal(res.status, 'ok');
+    await new Promise((r) => setTimeout(r, 80));
+
+    assert.ok(quotaCalls.length >= 1, 'cloudCodeService.retrieveUserQuotaSummary should be invoked');
+    assert.equal(quotaCalls[0], false, 'initial poll passes boolean forceRefresh=false to cloudCodeService');
+
+    const ring = footer.querySelector('.ag-cs-context-ring');
+    assert.ok(ring, 'Dual ring mounted');
+    assert.match(ring.textContent, /100%·76%/, 'Dual ring shows live weekly limiting quota 76% instead of stale 100%');
+    assert.match(ring.getAttribute('title') || '', /75\.9%/);
+
+    ring.click();
+    await new Promise((r) => setTimeout(r, 80));
+    const pop = body.querySelector('.ag-cs-ctx-popover');
+    assert.ok(pop, 'Popover opened on ring click');
+    const popHtml = pop.querySelector('.ag-cs-ctx-content')?.innerHTML || '';
+    assert.match(popHtml, /5小时配额 91\.9%/);
+    assert.match(popHtml, /周配额 75\.9%/);
+    assert.doesNotMatch(popHtml, /Applies to \/btw/);
+
+    vm.runInNewContext(cdp.REMOVE_EXPRESSION, sandbox);
+  } finally {
+    for (const id of timers) clearTimeout(id);
+    for (const id of intervals) clearInterval(id);
+  }
+});

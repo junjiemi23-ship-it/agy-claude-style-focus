@@ -296,10 +296,13 @@
 
   // ── Antigravity React Fiber & Store Bridge ─────────────────────────────
   let cachedSvc = null;
+  let cachedCloudSvc = null;
   let cachedStore = null;
   let cachedTrajCtx = null;
   let trajCtxScannedAnchorCount = -1;
   let lastTrajAnchorEl = null;
+  let cloudSvcScannedAnchorCount = -1;
+  let lastCloudAnchorEl = null;
   let storeUnsub = null;
   let storeDebounce = null;
   const cloudOnlyCascadeIds = new Set();
@@ -349,15 +352,16 @@
       cachedSvc &&
       cachedStore &&
       isAppRootStore(cachedStore) &&
+      (cachedCloudSvc || (cloudSvcScannedAnchorCount === anchors.length && lastCloudAnchorEl === primaryAnchor)) &&
       (cachedTrajCtx || (trajCtxScannedAnchorCount === anchors.length && lastTrajAnchorEl === primaryAnchor))
     ) {
-      return { svc: cachedSvc, store: cachedStore, trajCtx: cachedTrajCtx };
+      return { svc: cachedSvc, cloudSvc: cachedCloudSvc, store: cachedStore, trajCtx: cachedTrajCtx };
     }
     let bestRootStore = isAppRootStore(cachedStore) ? cachedStore : null;
     let fallbackStore = cachedStore || null;
     for (const el of anchors) {
       const key = Object.keys(el).find((k) => k.startsWith('__reactFiber$'));
-      for (let f = key && el[key]; f && !(cachedSvc && bestRootStore && cachedTrajCtx); f = f.return) {
+      for (let f = key && el[key]; f && !(cachedSvc && cachedCloudSvc && bestRootStore && cachedTrajCtx); f = f.return) {
         const p = f.memoizedProps;
         if (p && p.store && typeof p.store.getState === 'function') {
           if (isAppRootStore(p.store)) bestRootStore = bestRootStore || p.store;
@@ -367,6 +371,13 @@
           const v = d.memoizedValue;
           if (!v || typeof v !== 'object') continue;
           if (!cachedSvc && typeof v.getCascadeTrajectory === 'function') cachedSvc = v;
+          if (!cachedCloudSvc) {
+            if (v.core?.cloudCodeService && typeof v.core.cloudCodeService.retrieveUserQuotaSummary === 'function') {
+              cachedCloudSvc = v.core.cloudCodeService;
+            } else if (typeof v.retrieveUserQuotaSummary === 'function') {
+              cachedCloudSvc = v;
+            }
+          }
           if (!cachedTrajCtx && isTrajectoriesContext(v)) cachedTrajCtx = v;
           if (v.store && typeof v.store.getState === 'function') {
             if (isAppRootStore(v.store)) bestRootStore = bestRootStore || v.store;
@@ -374,10 +385,12 @@
           }
         }
       }
-      if (cachedSvc && bestRootStore && cachedTrajCtx) break;
+      if (cachedSvc && cachedCloudSvc && bestRootStore && cachedTrajCtx) break;
     }
     trajCtxScannedAnchorCount = anchors.length;
     lastTrajAnchorEl = primaryAnchor;
+    cloudSvcScannedAnchorCount = anchors.length;
+    lastCloudAnchorEl = primaryAnchor;
     const chosenStore = bestRootStore || fallbackStore;
     if (chosenStore && chosenStore !== cachedStore) {
       if (storeUnsub) {
@@ -397,9 +410,9 @@
         }, 150);
       });
     }
-    if (cachedSvc && cachedStore) return { svc: cachedSvc, store: cachedStore, trajCtx: cachedTrajCtx };
-    if (allowPartial && (cachedSvc || cachedStore || cachedTrajCtx)) {
-      return { svc: cachedSvc, store: cachedStore, trajCtx: cachedTrajCtx };
+    if (cachedSvc && cachedStore) return { svc: cachedSvc, cloudSvc: cachedCloudSvc, store: cachedStore, trajCtx: cachedTrajCtx };
+    if (allowPartial && (cachedSvc || cachedCloudSvc || cachedStore || cachedTrajCtx)) {
+      return { svc: cachedSvc, cloudSvc: cachedCloudSvc, store: cachedStore, trajCtx: cachedTrajCtx };
     }
     return null;
   }
@@ -1685,16 +1698,23 @@
       .replace(/"/g, '&quot;');
   }
 
+  function cleanModelLabelText(raw) {
+    return String(raw || '')
+      .replace(/\.\s*Applies to\b.*$/i, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
   function getCurrentModelLabel(card) {
     const scope = card || document;
     const btn = scope.querySelector('[data-testid="model-selector-trigger"]');
     if (btn) {
       const aria = btn.getAttribute('aria-label') || '';
       const jaMatch = aria.match(/（現在[：:]\s*(.+)）$/);
-      if (jaMatch && jaMatch[1]) return jaMatch[1].trim();
+      if (jaMatch && jaMatch[1]) return cleanModelLabelText(jaMatch[1]);
       const m = aria.match(/(?:当前|目前|而家|现在|現在|Current)[：:]\s*(.+)$/i);
-      if (m && m[1]) return m[1].trim();
-      const txt = (btn.textContent || '').replace(/\s+/g, ' ').trim();
+      if (m && m[1]) return cleanModelLabelText(m[1]);
+      const txt = cleanModelLabelText(btn.textContent || '');
       if (txt) return txt;
     }
     return '';
@@ -1710,6 +1730,16 @@
     return usageCore.estimateTextTokens(raw);
   }
 
+  function readModelQuotaFromStore(st) {
+    const queries = st?.modelQuotaApi?.queries;
+    if (!queries || typeof queries !== 'object') return null;
+    const hasGroups = (q) => Array.isArray(q?.data?.groups) && q.data.groups.length > 0;
+    const preferred = hasGroups(queries.all)
+      ? queries.all
+      : Object.values(queries).find(hasGroups);
+    return preferred?.data || null;
+  }
+
   async function fetchQuotaData(force = false) {
     const h = ensureHooks(true);
     if (!h) return cachedQuotaData;
@@ -1719,11 +1749,20 @@
     quotaFetchPromise = (async () => {
       try {
         let raw = null;
-        if (typeof h.svc?.retrieveUserQuotaSummary === 'function') {
-          raw = await h.svc.retrieveUserQuotaSummary({});
+        const cloudSvc = h.cloudSvc || (typeof h.svc?.retrieveUserQuotaSummary === 'function' ? h.svc : null);
+        if (cloudSvc && typeof cloudSvc.retrieveUserQuotaSummary === 'function') {
+          try {
+            const arg = cloudSvc === h.svc ? {} : Boolean(force);
+            raw = await cloudSvc.retrieveUserQuotaSummary(arg);
+          } catch {}
+        }
+        const st = h.store?.getState?.() || null;
+        const rawGroups = raw?.response?.groups || raw?.groups;
+        if (!Array.isArray(rawGroups) || rawGroups.length === 0) {
+          const storeQuota = readModelQuotaFromStore(st);
+          if (storeQuota) raw = storeQuota;
         }
         if (typeof usageCore.normalizeQuotaData === 'function') {
-          const st = h.store?.getState?.() || null;
           cachedQuotaData = usageCore.normalizeQuotaData(raw, st, st?.credits || null, getLang());
           const observedAt = Date.now();
           let stored = null;
@@ -1753,7 +1792,21 @@
   function getActiveQuotaForInfo(data, card) {
     if (typeof usageCore.getActiveQuotaInfo !== 'function') return null;
     const modelLabel = getCurrentModelLabel(card) || data?.lastModel || '';
-    return usageCore.getActiveQuotaInfo(cachedQuotaData, modelLabel);
+    let modelNum = null;
+    try {
+      const st = cachedStore?.getState?.();
+      const sel = st?.modelSelection;
+      if (sel) {
+        const inputBox = card?.closest?.('[data-testid="agent-input-box"]') || card;
+        const cid = data?.cascadeId || resolveCascadeId(inputBox);
+        const byConvo = cid && sel.byConversation ? sel.byConversation[cid] : null;
+        const candidate = byConvo?.model ?? sel.default?.model;
+        if (Number.isFinite(Number(candidate)) && Number(candidate) > 0) {
+          modelNum = Number(candidate);
+        }
+      }
+    } catch {}
+    return usageCore.getActiveQuotaInfo(cachedQuotaData, modelLabel, modelNum);
   }
 
   function getRingTelemetryForCard(card, data) {
@@ -1916,9 +1969,15 @@
       : '';
     const activeReset5h = fmtBucketReset(activeQuota?.b5h, lang);
     const activeResetWeek = fmtBucketReset(activeQuota?.bWeek, lang);
+    const pct5h = typeof activeQuota?.b5h?.remainingPct === 'number' ? activeQuota.b5h.remainingPct : Infinity;
+    const pctWeek = typeof activeQuota?.bWeek?.remainingPct === 'number' ? activeQuota.bWeek.remainingPct : Infinity;
+    const limitingReset =
+      pctWeek < pct5h && activeResetWeek
+        ? activeResetWeek
+        : activeReset5h || activeResetWeek;
     const quotaBadgeHtml =
       activeQuota && typeof activeQuota.effectiveRemainingPct === 'number'
-        ? `<span class="ag-cs-ctx-quota-pill" style="color:${activeQuota.effectiveRemainingPct <= 10 ? '#dc3c3d' : activeQuota.effectiveRemainingPct <= 30 ? '#fbb315' : '#38bdf8'}">${escapeHtml(ui.quotaRemShort || 'Quota Rem')} ${activeQuota.effectiveRemainingPct.toFixed(1)}%${activeReset5h ? ' · ' + escapeHtml(activeReset5h) : activeResetWeek ? ' · ' + escapeHtml(activeResetWeek) : ''}</span>`
+        ? `<span class="ag-cs-ctx-quota-pill" style="color:${activeQuota.effectiveRemainingPct <= 10 ? '#dc3c3d' : activeQuota.effectiveRemainingPct <= 30 ? '#fbb315' : '#38bdf8'}">${escapeHtml(ui.quotaRemShort || 'Quota Rem')} ${activeQuota.effectiveRemainingPct.toFixed(1)}%${limitingReset ? ' · ' + escapeHtml(limitingReset) : ''}</span>`
         : '';
     const statusBadgeHtml = data?.isRunning
       ? `<span class="ag-cs-ctx-live-pill">${escapeHtml(data.isThinking ? ui.thinkingEllipsis || 'Thinking…' : ui.streamingEllipsis || 'Streaming…')}</span>`
@@ -2174,7 +2233,12 @@
                         </div>
                         ${qPct == null ? '' : `<div class="ag-cs-ctx-quota-bar"><span style="width:${qPct}%;background:${qCol}"></span></div>`}
                         ${enabledBuckets.map((bucket) => {
-                          const windowName = bucket.window === 'weekly' ? ui.weeklyLabel : bucket.name || bucket.window;
+                          const windowName =
+                            bucket.window === 'weekly'
+                              ? ui.weeklyLabel
+                              : bucket.window === '5h'
+                              ? ui.fiveHourLabel || bucket.name || bucket.window
+                              : bucket.name || bucket.window;
                           const remaining = bucket.remainingPct == null ? '—' : bucket.remainingPct.toFixed(1) + '%';
                           const reset = fmtBucketReset(bucket, lang);
                           return `<div class="ag-cs-ctx-quota-sub">
@@ -2310,7 +2374,10 @@
             );
           });
         } else if (act === 'refresh') {
-          Promise.all([fetchActiveConvo(cascadeId, true), fetchQuotaData(true)]).then(([fresh]) => {
+          Promise.all([
+            fetchActiveConvo(cascadeId, true).catch(() => null),
+            fetchQuotaData(true).catch(() => null),
+          ]).then(([fresh]) => {
             if (openPopover === pop && pop.isConnected) {
               renderContextPopoverContent(pop, fresh || data, cascadeId);
               if (openPopoverAnchor) positionPopoverAboveAnchor(pop, openPopoverAnchor);
@@ -2389,8 +2456,8 @@
     positionPopoverAboveAnchor(pop, anchor);
 
     Promise.all([
-      cascadeId ? fetchActiveConvo(cascadeId, true, anchor === cornerApiChip ? scope : null) : Promise.resolve(null),
-      fetchQuotaData(false),
+      (cascadeId ? fetchActiveConvo(cascadeId, true, anchor === cornerApiChip ? scope : null) : Promise.resolve(null)).catch(() => null),
+      fetchQuotaData(false).catch(() => null),
     ]).then(([fresh]) => {
       if (openPopover === pop && pop.isConnected) {
         const latest = fresh || activeTrajCache.get(cascadeId)?.data || data;
